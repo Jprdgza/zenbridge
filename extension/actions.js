@@ -92,7 +92,22 @@ function zbFieldInfo(a, expectedOrigin) {
   if (location.origin !== expectedOrigin) return { ok: false, code: "OUT_OF_SCOPE", message: "page origin changed" };
   const byRef = (r) => { const reg = globalThis.__zbRefs, w = reg && reg.map.get(r), e = w && w.deref(); return e && e.isConnected ? e : null; };
   let el;
+  // A focused same-origin iframe (Google Docs takes typing in one) passes focus to the element inside it.
+  // contentDocument is null for cross-origin frames, so this never leaves the page's own origin.
+  const deep = (e) => {
+    for (let i = 0; e && e.localName === "iframe" && i < 5; i++) {
+      let d = null;
+      try { d = e.contentDocument; } catch (x) { d = null; }
+      let n = d && d.activeElement;
+      // Nothing focused in the frame yet (focus is on the toolbar, say): its editor, if it has one.
+      if (d && (!n || n === d.body || n === d.documentElement)) n = d.querySelector('[contenteditable=""], [contenteditable="true"]');
+      if (!n) break;
+      e = n;
+    }
+    return e;
+  };
   try { el = a.ref !== undefined ? byRef(a.ref) : a.selector !== undefined ? document.querySelector(a.selector) : document.activeElement; } catch (e) { el = null; }
+  el = deep(el);
   if (!el) return { ok: true, found: false };
   return { ok: true, found: true, tag: String(el.tagName), type: String(el.getAttribute("type") || ""),
     autocomplete: String(el.getAttribute("autocomplete") || ""),
@@ -113,8 +128,24 @@ function zbType(a, expectedOrigin, guard) {
     try { el = a.ref !== undefined ? byRef(a.ref) : a.selector !== undefined ? document.querySelector(a.selector) : document.activeElement; } catch (e) {
       return { ok: false, code: "INVALID", message: "invalid CSS selector" };
     }
+    // A focused same-origin iframe (Google Docs takes typing in one) passes focus to the element inside it.
+    // contentDocument is null for cross-origin frames, so this never leaves the page's own origin.
+    const deep = (e) => {
+      for (let i = 0; e && e.localName === "iframe" && i < 5; i++) {
+        let d = null;
+        try { d = e.contentDocument; } catch (x) { d = null; }
+        let n = d && d.activeElement;
+        // Nothing focused in the frame yet (focus is on the toolbar, say): its editor, if it has one.
+        if (d && (!n || n === d.body || n === d.documentElement)) n = d.querySelector('[contenteditable=""], [contenteditable="true"]');
+        if (!n) break;
+        e = n;
+      }
+      return e;
+    };
     if (a.ref !== undefined && !el) return { ok: false, code: "INVALID", message: "ref not found (the page changed?): call read_tree or find again" };
-    if (!el || el === document.body || el === document.documentElement) return { ok: false, code: "INVALID", message: "no target: give a selector or focus an element first" };
+    el = deep(el);
+    const doc = (el && el.ownerDocument) || document, win = doc.defaultView || globalThis;
+    if (!el || el === doc.body || el === doc.documentElement) return { ok: false, code: "INVALID", message: "no target: give a selector or focus an element first" };
     const tag = String(el.tagName).toLowerCase();
     // Same rule as zbIsSensitiveField in logic.js, repeated because injected code cannot import.
     const acTokens = String(el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
@@ -125,8 +156,11 @@ function zbType(a, expectedOrigin, guard) {
       return { ok: false, code: "REFUSED", message: "refusing to type into a password, one-time-code or credit-card field" };
     }
     const isField = tag === "input" || tag === "textarea";
-    if (!isField && !el.isContentEditable) return { ok: false, code: "INVALID", message: "target is not editable" };
-    const proto = tag === "input" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+    if (!isField && !el.isContentEditable) {
+      const why = a.ref === undefined && a.selector === undefined ? `the focused element (${tag.slice(0, 20)}) is not editable: click into the text first, or give a ref from find/read_tree` : "target is not editable";
+      return { ok: false, code: "INVALID", message: why };
+    }
+    const proto = tag === "input" ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
     const setValue = (v) => {  // native setter + bubbling events: works with React-controlled inputs
       Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -135,23 +169,32 @@ function zbType(a, expectedOrigin, guard) {
     if (a.selector !== undefined || a.ref !== undefined) el.scrollIntoView({ block: "center", behavior: "instant" });
     el.focus();
     if (a.clear) {
-      if (isField) { el.select(); if (!document.execCommand("delete") || el.value !== "") setValue(""); }
-      else { window.getSelection().selectAllChildren(el); document.execCommand("delete"); }
+      if (isField) { el.select(); if (!doc.execCommand("delete") || el.value !== "") setValue(""); }
+      else { win.getSelection().selectAllChildren(el); doc.execCommand("delete"); }
     }
     let method = "none";
     if (a.text) {
       const snapshot = () => (isField ? el.value : el.textContent);  // compared only, never returned
       const before = snapshot();
+      // Editors that handle input themselves (Google Docs) cancel a beforeinput event and insert the text;
+      // they ignore execCommand. Inside a frame that is tried first, elsewhere only when execCommand fails.
+      const viaEvent = () => !el.dispatchEvent(new win.InputEvent("beforeinput",
+        { inputType: "insertText", data: a.text, bubbles: true, cancelable: true, composed: true }));
+      const inFrame = doc !== document;
       let inserted = false;
-      try { inserted = document.execCommand("insertText", false, a.text); } catch (e) { inserted = false; }
-      if (inserted && snapshot() !== before) method = "insertText";
-      else if (isField) { setValue(el.value + a.text); method = "setter"; }
-      else return { ok: false, code: "INTERNAL", message: "could not insert text into this editor" };
+      if (!isField && inFrame && viaEvent()) method = "beforeinput";
+      else {
+        try { inserted = doc.execCommand("insertText", false, a.text); } catch (e) { inserted = false; }
+        if (inserted && snapshot() !== before) method = "insertText";
+        else if (isField) { setValue(el.value + a.text); method = "setter"; }
+        else if (!inFrame && viaEvent()) method = "beforeinput";
+        else return { ok: false, code: "INTERNAL", message: "could not insert text into this editor" };
+      }
     }
     if (a.key) {
       const opts = { key: a.key, code: a.key, bubbles: true, cancelable: true, composed: true };
       const go = el.dispatchEvent(new KeyboardEvent("keydown", opts));
-      if (go && a.key === "Backspace") document.execCommand("delete");
+      if (go && a.key === "Backspace") doc.execCommand("delete");
       if (go && a.key === "Enter" && tag === "input" && el.form) el.form.requestSubmit();
       el.dispatchEvent(new KeyboardEvent("keyup", opts));
     }
@@ -430,7 +473,7 @@ function zbScroll(a, expectedOrigin, guard) {
 // so they live in one self-contained function and dispatch on a.op. Refs are kept in the extension's
 // isolated world (globalThis), never written into the page, and die with the document.
 function zbPage(a, expectedOrigin, guard) {
-  if (location.origin !== expectedOrigin, guard) return { ok: false, code: "OUT_OF_SCOPE", message: "page origin changed" };
+  if (location.origin !== expectedOrigin) return { ok: false, code: "OUT_OF_SCOPE", message: "page origin changed" };
   // ZB-11: with activity cues on, check the overlay inside this same task, right before acting and right after.
   const G = guard ? globalThis.__zbOverlay : null;
   if (guard) {
@@ -497,6 +540,15 @@ function zbPage(a, expectedOrigin, guard) {
     "spinbutton", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "treeitem"]);
   const NAME_FROM_CONTENT = new Set(["link", "button", "heading", "option", "tab", "menuitem", "menuitemcheckbox", "menuitemradio",
     "cell", "columnheader", "listitem", "label", "treeitem", "switch", "checkbox", "radio"]);
+  // A same-origin frame that holds an editor (Google Docs types into one) is listed as a textbox named after
+  // the editor, with the frame's ref: type and key follow it inside. Cross-origin frames give null here.
+  const frameEditor = (f) => {
+    let d = null;
+    try { d = f.contentDocument; } catch (e) { d = null; }
+    if (!d) return null;
+    const n = d.activeElement;
+    return n && n !== d.body && n !== d.documentElement && n.isContentEditable ? n : d.querySelector('[contenteditable=""], [contenteditable="true"]');
+  };
   const roleOf = (el) => {
     const r = el.getAttribute("role");
     if (r && r.trim()) return r.trim().split(/\s+/)[0].replace(/[^a-z-]/gi, "").slice(0, 40) || null;
@@ -505,12 +557,14 @@ function zbPage(a, expectedOrigin, guard) {
     if (tag === "input") { const t = String(el.type).toLowerCase(); return t === "hidden" ? null : INPUT_ROLES[t] || "textbox"; }
     if (tag === "select") return el.multiple || el.size > 1 ? "listbox" : "combobox";
     if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return "textbox";
+    if (tag === "iframe" && frameEditor(el)) return "textbox";
     return TAG_ROLES[tag] || null;
   };
   const isInteractive = (el, role) => (role && INTERACTIVE.has(role)) || el.hasAttribute("onclick") ||
     el.getAttribute("draggable") === "true" || (el.hasAttribute("tabindex") && el.tabIndex >= 0);
   const nameOf = (el, role) => {
-    let n = el.getAttribute("aria-label");
+    const fe = el.localName === "iframe" && role === "textbox" ? frameEditor(el) : null;
+    let n = el.getAttribute("aria-label") || (fe && fe.getAttribute("aria-label"));
     if (!n) {
       const ids = el.getAttribute("aria-labelledby");
       if (ids) n = ids.split(/\s+/).map((id) => document.getElementById(id)).filter(Boolean).map((e) => e.innerText || e.textContent).join(" ");
@@ -749,7 +803,21 @@ function zbPage(a, expectedOrigin, guard) {
         const t = resolve(a).el;
         if (typeof t.focus === "function") t.focus({ preventScroll: true });
       }
-      const focused = () => (document.activeElement && document.activeElement !== document.documentElement ? document.activeElement : document.body);
+      // A focused same-origin iframe (Google Docs takes typing in one) passes focus to the element inside it.
+      // contentDocument is null for cross-origin frames, so this never leaves the page's own origin.
+      const deep = (e) => {
+        for (let i = 0; e && e.localName === "iframe" && i < 5; i++) {
+          let d = null;
+          try { d = e.contentDocument; } catch (x) { d = null; }
+          let n = d && d.activeElement;
+          // Nothing focused in the frame yet (focus is on the toolbar, say): its editor, if it has one.
+          if (d && (!n || n === d.body || n === d.documentElement)) n = d.querySelector('[contenteditable=""], [contenteditable="true"]');
+          if (!n) break;
+          e = n;
+        }
+        return e;
+      };
+      const focused = () => deep(document.activeElement && document.activeElement !== document.documentElement ? document.activeElement : document.body);
       const isField = (e) => e.localName === "textarea" ||
         (e.localName === "input" && !["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color"].includes(e.type));
       const editable = (e) => isField(e) || e.isContentEditable;
@@ -760,37 +828,47 @@ function zbPage(a, expectedOrigin, guard) {
       for (let rep = 0; rep < (a.repeat || 1); rep++) {
         for (const p of presses) {
           const cur = focused();
-          const init = { key: p.key, code: p.code, bubbles: true, cancelable: true, composed: true, view: window,
+          const init = { key: p.key, code: p.code, bubbles: true, cancelable: true, composed: true, view: cur.ownerDocument.defaultView || window,
             ctrlKey: p.ctrl, metaKey: p.meta, altKey: p.alt, shiftKey: p.shift };
           const cmd = p.ctrl || p.meta, k = p.key;
           // Checked on every press: Tab or Enter may have moved focus into a sensitive field.
           if (k.length === 1 && !cmd && sensitive(cur)) {
             throw fail("REFUSED", `refusing to type into a password, one-time-code or credit-card field (after ${pressed} key presses)`);
           }
-          if (cur.dispatchEvent(new KeyboardEvent("keydown", init))) {
+          // Legacy keyCode/charCode too: editors such as Google Docs read them and ignore key events without them.
+          const LEGACY = { Enter: 13, Tab: 9, Backspace: 8, Delete: 46, Escape: 27, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39,
+            ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
+          const keyCode = LEGACY[k] || (/^[a-z0-9]$/i.test(k) ? k.toUpperCase().charCodeAt(0) : 0);
+          if (cur.dispatchEvent(new KeyboardEvent("keydown", { ...init, keyCode, which: keyCode }))) {
             if (k.length === 1 && !cmd) {
-              if (cur.dispatchEvent(new KeyboardEvent("keypress", init))) {
-                if (editable(cur)) document.execCommand("insertText", false, k);
+              const charCode = k.charCodeAt(0);
+              if (cur.dispatchEvent(new KeyboardEvent("keypress", { ...init, charCode, which: charCode }))) {
+                // In a same-origin frame (Docs' input frame) the editor may take the character as a beforeinput event.
+                const doc = cur.ownerDocument, win = doc.defaultView || window;
+                const taken = editable(cur) && doc !== document && !cur.dispatchEvent(new win.InputEvent("beforeinput",
+                  { inputType: "insertText", data: k, bubbles: true, cancelable: true, composed: true }));
+                if (taken) { /* the editor inserted it */ }
+                else if (editable(cur)) doc.execCommand("insertText", false, k);
                 else if (k === " ") {
                   if (/^(button|summary)$/.test(cur.localName) || ["checkbox", "radio"].includes(cur.type) || cur.getAttribute("role") === "button") cur.click();
                   else page(0, (p.shift ? -0.9 : 0.9) * window.innerHeight);
                 }
               }
             } else if (cmd && k.toLowerCase() === "a") {
-              if (isField(cur)) cur.select(); else window.getSelection().selectAllChildren(cur.isContentEditable ? cur : document.body);
-            } else if (cmd && k.toLowerCase() === "z") document.execCommand(p.shift ? "redo" : "undo");
-            else if (cmd && k.toLowerCase() === "y") document.execCommand("redo");
+              if (isField(cur)) cur.select(); else cur.ownerDocument.defaultView.getSelection().selectAllChildren(cur.isContentEditable ? cur : cur.ownerDocument.body);
+            } else if (cmd && k.toLowerCase() === "z") cur.ownerDocument.execCommand(p.shift ? "redo" : "undo");
+            else if (cmd && k.toLowerCase() === "y") cur.ownerDocument.execCommand("redo");
             else if (k === "Enter") {
-              if (cur.localName === "textarea") document.execCommand("insertText", false, "\n");
-              else if (cur.isContentEditable) document.execCommand("insertParagraph");
+              if (cur.localName === "textarea") cur.ownerDocument.execCommand("insertText", false, "\n");
+              else if (cur.isContentEditable) cur.ownerDocument.execCommand("insertParagraph");
               else if (cur.localName === "input" && cur.form) { try { cur.form.requestSubmit(); } catch (e) { /* invalid submitter */ } }
               else if (/^(a|button|summary)$/.test(cur.localName) || ["button", "link"].includes(cur.getAttribute("role"))) cur.click();
             } else if (k === "Tab") {
               const list = focusables(), i = list.indexOf(cur);
               const n = i < 0 ? list[p.shift ? list.length - 1 : 0] : list[(i + (p.shift ? -1 : 1) + list.length) % list.length];
               if (n) n.focus();
-            } else if (k === "Backspace") document.execCommand("delete");
-            else if (k === "Delete") document.execCommand("forwardDelete");
+            } else if (k === "Backspace") cur.ownerDocument.execCommand("delete");
+            else if (k === "Delete") cur.ownerDocument.execCommand("forwardDelete");
             else if (cur.localName === "select" && (k === "ArrowUp" || k === "ArrowDown")) {
               const i = cur.selectedIndex + (k === "ArrowDown" ? 1 : -1);
               if (i >= 0 && i < cur.options.length) { cur.selectedIndex = i; fire(cur, "input", "change"); }
@@ -857,7 +935,7 @@ function zbPage(a, expectedOrigin, guard) {
       if (tag === "input" || tag === "textarea") {
         if (type === "file") throw fail("INVALID", "use file_upload for file inputs");
         if (checkable) throw fail("INVALID", "use checked: true or false for checkboxes and radio buttons");
-        const proto = tag === "input" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+        const proto = tag === "input" ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
         if (typeof el.focus === "function") el.focus({ preventScroll: true });
         Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);
         fire(el, "input", "change");

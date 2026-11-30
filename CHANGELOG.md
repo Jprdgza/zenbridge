@@ -2,6 +2,24 @@
 
 Each version here is a tagged release on GitHub with a signed `.xpi`.
 
+## [1.5.4] - 2026-11-29
+
+- **Typing works in Google Docs.** Docs takes typing in a hidden frame, which
+  zenbridge couldn't reach. `type` and `key` now follow focus into a frame from
+  the same site and send text the way Docs accepts it, new lines included.
+  Deleting, selecting and pasting still don't work there.
+- **`find` and `read_tree` show the Docs document** as a text box named
+  "Document content". Before, the only text boxes they listed were the title,
+  zoom and font size, so text could land in the wrong place. Typing by that
+  ref works even when focus is on the toolbar.
+- **Key presses carry the older key codes** some editors still read.
+- **Clearer error** when the focused element isn't editable: it says to click
+  into the text first or use a ref.
+- **Fixed:** `read_tree`, `find`, `key`, `hover`, `drag`, `form_input` and
+  `wait_for` (new in 1.5.3's overlay check) returned "page origin changed"
+  every time while activity cues were on, and skipped that check when they
+  were off.
+
 ## [1.5.3] - 2026-11-19
 
 Fixes from the final round of the outside security review.

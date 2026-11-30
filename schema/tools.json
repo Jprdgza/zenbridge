@@ -842,6 +842,7 @@
       "type": "string",
       "enum": [
        "insertText",
+       "beforeinput",
        "setter",
        "none"
       ]

@@ -174,7 +174,7 @@ test("injected zbType refuses password and cc fields by itself", () => {
 
 test("injected functions refuse when the page origin changed", () => {
   const ctx = pageContext(null, "https://evil.example");
-  for (const f of ["zbPageMetrics", "zbClick", "zbFieldInfo", "zbType", "zbScroll"])
+  for (const f of ["zbPageMetrics", "zbClick", "zbFieldInfo", "zbType", "zbScroll", "zbPage"])
     assert.strictEqual(ctx[f]({ selector: "a", text: "" }, "http://localhost:3000").code, "OUT_OF_SCOPE", f);
 });
 

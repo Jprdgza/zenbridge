@@ -216,8 +216,13 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
 - Clicks and key presses are synthetic (`isTrusted=false`), so sites that
   check for that (CAPTCHAs, some payment and login widgets) ignore them. Chrome
   extensions can work around this with a debugger API that Firefox doesn't
-  offer. Rich editors like Google Docs may not accept typed text.
-- Only the top frame can be clicked or typed into, not iframes.
+  offer.
+- Google Docs: Claude can type text (new lines included) and press keys, but
+  not delete, select or paste, because Docs only takes those from real
+  keystrokes. `find` lists the document as a text box named "Document content".
+- Only the top frame can be clicked or read. Typing follows focus into a
+  same-origin iframe (that's how Google Docs takes input), never a cross-origin
+  one.
 - A tab in a minimized window or another workspace may not render for a
   screenshot; switch to it and try again.
 - With go-anywhere off, screenshots are refused when cross-origin iframes are
@@ -247,9 +252,10 @@ python3 -m unittest discover -s tests
 cd tests/js && node --test
 ```
 
-The overlay check also runs in a real browser. This opens
-`tests/browser/overlay.html` in a throwaway headless Zen profile and prints every
-line (all should say PASS); pass a Firefox binary as the argument to use it instead:
+The overlay check and typing into frames also run in a real browser. This opens
+`tests/browser/overlay.html` and `tests/browser/frames.html`, each in a throwaway
+headless Zen profile, and prints every line (all should say PASS); pass a Firefox
+binary as the argument to use it instead:
 
 ```bash
 python3 tests/browser/run_overlay.py

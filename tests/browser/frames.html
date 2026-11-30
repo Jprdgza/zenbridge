@@ -1,0 +1,82 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>running</title>
+<!-- type and key in a focused same-origin iframe, the way Google Docs takes input. See README "Tests". -->
+<style>body{font:16px monospace;margin:0;padding:10px;background:#fff} #out{white-space:pre} iframe{width:300px;height:60px}</style></head>
+<body>
+<iframe id="docs" srcdoc="<body><div contenteditable='true' aria-label='Document content'></div></body>"></iframe>
+<iframe id="plain" srcdoc="<body><div contenteditable='true'></div></body>"></iframe>
+<iframe id="pw" srcdoc="<body><input type='password'></body>"></iframe>
+<iframe id="sandboxed" sandbox="allow-scripts" srcdoc="<body><div contenteditable='true'></div></body>"></iframe>
+<div id="out"></div>
+<script src="../../extension/actions.js"></script>
+<script>
+(async () => {
+  const O = location.origin, out = [];
+  const check = (name, cond) => out.push((cond ? "PASS " : "FAIL ") + name);
+  try {
+    if (document.readyState !== "complete") await new Promise((r) => addEventListener("load", r, { once: true }));  // after every frame
+    const inner = (id) => document.getElementById(id).contentDocument;
+    const focusIn = (id, sel) => { document.getElementById(id).focus(); inner(id).querySelector(sel).focus(); };
+
+    // A Docs-like editor: the listener lives in the top page, cancels the event and keeps the text in its own model,
+    // so the hidden contenteditable never changes and execCommand would look like it did nothing useful.
+    const model = [];
+    const d = inner("docs");
+    d.addEventListener("beforeinput", (e) => { if (e.inputType === "insertText") { model.push(e.data); e.preventDefault(); } });
+    let keypressHandled = true;
+    d.addEventListener("keypress", (e) => { if (keypressHandled && e.charCode) { model.push(e.key); e.preventDefault(); } });
+
+    focusIn("docs", "[contenteditable]");
+    check("top activeElement is the iframe", document.activeElement === document.getElementById("docs"));
+    const r1 = zbType({ text: "Hello\nworld" }, O);
+    check("type into a Docs-like frame: ok, method beforeinput", r1.ok === true && r1.method === "beforeinput");
+    check("the editor got the text, new line included", model.join("") === "Hello\nworld");
+    check("no second copy inserted into the hidden element", d.querySelector("[contenteditable]").textContent === "");
+
+    model.length = 0;
+    const r2 = zbPage({ op: "key", keys: "a b" }, O);
+    check("key presses reach the frame's element", r2.ok === true && model.join("") === "ab");
+    model.length = 0; keypressHandled = false;
+    const r2b = zbPage({ op: "key", keys: "c d" }, O);
+    check("key presses fall back to beforeinput in a frame, once each", r2b.ok === true && model.join("") === "cd" && d.querySelector("[contenteditable]").textContent === "");
+    keypressHandled = true;
+
+    // Focus moved out of the editor (a toolbar button): typing at the focus fails with a hint, and find lists the frame
+    // as a textbox whose ref types into it.
+    const btn = document.createElement("button"); btn.textContent = "Bold"; document.body.appendChild(btn); btn.focus();
+    const r7 = zbType({ text: "x" }, O);
+    check("focus on a button: refused with a hint", r7.ok === false && /click into the text/.test(r7.message));
+    const f1 = zbPage({ op: "find", query: "document content" }, O);
+    const hit = f1.ok && f1.matches.find((m) => m.role === "textbox" && m.name === "Document content");
+    check("find lists the Docs-like frame as a textbox named after its editor", !!hit);
+    model.length = 0;
+    const r8 = hit ? zbType({ ref: hit.ref, text: "via ref" }, O) : {};
+    check("type by that ref reaches the editor", r8.ok === true && r8.method === "beforeinput" && model.join("") === "via ref");
+    const t1 = zbPage({ op: "tree", filter: "interactive", depth: 30, maxChars: 20000 }, O);
+    check("read_tree shows it too", t1.ok && /textbox "Document content"/.test(t1.tree));
+    const f2 = zbPage({ op: "find", query: "textbox" }, O);
+    check("the sandboxed frame is not listed", f2.ok && f2.matches.filter((m) => m.role === "textbox").length === 2);
+    btn.remove();
+
+    focusIn("plain", "[contenteditable]");
+    const r3 = zbType({ text: "plain" }, O);
+    const pe = inner("plain").querySelector("[contenteditable]");
+    check("plain editor in a frame: execCommand still used", r3.ok === true && r3.method === "insertText" && pe.textContent === "plain");
+
+    focusIn("pw", "input");
+    const r4 = zbType({ text: "secret" }, O);
+    check("password field inside a frame is refused", r4.ok === false && r4.code === "REFUSED" && inner("pw").querySelector("input").value === "");
+    const r5 = zbPage({ op: "key", keys: "x" }, O);
+    check("key into a password field inside a frame is refused", r5.ok === false && r5.code === "REFUSED");
+
+    document.getElementById("sandboxed").focus();
+    check("cross-origin (sandboxed) frame has no contentDocument", document.getElementById("sandboxed").contentDocument === null);
+    const r6 = zbType({ text: "x" }, O);
+    check("focused cross-origin frame: not typed into", r6.ok === false && r6.code === "INVALID");
+  } catch (e) { out.push("FAIL exception " + e); }
+  document.getElementById("out").textContent = out.join("\n");
+  document.title = out.every((l) => !l.startsWith("FAIL")) ? "ALLPASS" : "FAILED";
+  if (location.search.includes("report")) fetch("/result", { method: "POST", body: document.title + "\n" + out.join("\n") }).catch(() => {});
+  window.__done = true;
+})();
+</script></body></html>

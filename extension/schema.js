@@ -1860,6 +1860,7 @@ const ZB_SCHEMA = {
      "method": {
       "enum": [
        "insertText",
+       "beforeinput",
        "setter",
        "none"
       ],

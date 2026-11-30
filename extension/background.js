@@ -591,7 +591,7 @@ const TOOLS = {
     }
     const r = await inject(ctx, zbType, withoutTab(a));
     return { tag: String(r.tag).slice(0, 40), typed: Math.min(int(r.typed), 10000),
-      method: ["insertText", "setter", "none"].includes(r.method) ? r.method : "none" };
+      method: ["insertText", "beforeinput", "setter", "none"].includes(r.method) ? r.method : "none" };
   },
   async inject_css(a, ctx) {
     const tabId = ctx.tab.id;
