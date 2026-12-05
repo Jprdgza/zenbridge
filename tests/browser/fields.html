@@ -1,0 +1,62 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>running</title>
+<!-- Finding 3: sensitive fields by type, name, label, aria-label, aria-labelledby and placeholder; token-like values
+     never shown in read_tree. Run with tests/browser/run_overlay.py. -->
+<style>body{font:16px monospace;margin:0;padding:10px;background:#fff} #out{white-space:pre}</style></head>
+<body>
+<form id="f">
+  <input id="cc" name="cc_number">
+  <input id="ccnum" name="ccnum">
+  <input id="pin" aria-label="PIN">
+  <label for="iban">IBAN</label><input id="iban" name="f1">
+  <span id="rlab">Routing number</span><input id="routing" aria-labelledby="rlab">
+  <input id="exp" placeholder="Expiry date">
+  <label>Recovery codes <input id="rec"></label>
+  <input id="backup" name="backup_code">
+  <input id="mfa" name="mfaCode">
+  <input id="api" aria-label="API key">
+  <input id="sec" placeholder="Secret key">
+  <input id="acct" name="account_number">
+  <input id="cvc" name="cvc">
+  <input id="email" name="email" type="email" value="me@example.com">
+  <input id="search" type="search" aria-label="Search" value="weather">
+  <input id="name" name="full_name" value="Ada Lovelace">
+  <input id="plainTok" name="notes" value="tok_example_0000abcdEFGH1234ijkl">
+</form>
+<div id="out"></div>
+<script src="../../extension/actions.js"></script>
+<script>
+(async () => {
+  const O = location.origin, out = [];
+  const check = (name, cond) => out.push((cond ? "PASS " : "FAIL ") + name);
+  try {
+    for (const id of ["cc", "ccnum", "pin", "iban", "routing", "exp", "rec", "backup", "mfa", "api", "sec", "acct", "cvc"]) {
+      const el = document.getElementById(id);
+      el.value = "1234";
+      const t = zbType({ selector: `#${id}`, text: "9", clear: true }, O);
+      check(`type refuses #${id}`, t.ok === false && t.code === "REFUSED" && el.value === "1234");
+      const f = zbPage({ op: "form", selector: `#${id}`, value: "9" }, O);
+      check(`form_input refuses #${id}`, f.ok === false && f.code === "REFUSED" && el.value === "1234");
+      el.focus();
+      const k = zbPage({ op: "key", keys: "9" }, O);
+      check(`key refuses #${id}`, k.ok === false && k.code === "REFUSED" && el.value === "1234");
+      const info = zbFieldInfo({ selector: `#${id}` }, O);
+      check(`zbFieldInfo reports the label of #${id}`, info.ok && typeof info.label === "string" && info.label.length > 0);
+    }
+    const tree = zbPage({ op: "tree", filter: "all", depth: 30, maxChars: 50000 }, O);
+    check("tree ok", tree.ok === true);
+    check("tree never shows a sensitive field's value", !/value="1234"/.test(tree.tree));
+    check("tree hides a token-like value in an ordinary field", !tree.tree.includes("tok_example_0000abcdEFGH1234ijkl"));
+    check("ordinary values still show", tree.tree.includes('value="me@example.com"') && tree.tree.includes('value="weather"') && tree.tree.includes('value="Ada Lovelace"'));
+    for (const id of ["email", "search", "name"]) {
+      const t = zbType({ selector: `#${id}`, text: "x" }, O);
+      check(`ordinary field #${id} can be typed into`, t.ok === true);
+    }
+  } catch (e) { out.push("FAIL exception " + e); }
+  document.getElementById("out").textContent = out.join("\n");
+  document.title = out.every((l) => !l.startsWith("FAIL")) ? "ALLPASS" : "FAILED";
+  if (location.search.includes("report")) fetch("/result", { method: "POST", body: document.title + "\n" + out.join("\n") }).catch(() => {});
+  window.__done = true;
+})();
+</script>
+</body></html>

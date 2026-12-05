@@ -102,3 +102,49 @@ python3 -m unittest discover -s tests
 1. Hand Claude a `localhost` tab and a public one.
 2. Have Claude read the public page.
 3. Ask for `tabs_list`: the local tab shows only `"zone": "local"`.
+
+## 3. Sensitive-field rule misses common fields (Low)
+
+**Changed**
+- One rule, `zbSensitiveRule(tag, type, autocomplete, label)`, between `// >>> zenbridge sensitive-field rule`
+  markers. It is kept word for word in `extension/logic.js` (behind `zbIsSensitiveField`), in `zbType` and in
+  `zbPage` (`extension/actions.js`).
+- `label` comes from `zbFieldLabel(el)`, which is kept identical in `zbFieldInfo`, `zbType` and `zbPage`. It
+  joins name, id, aria-label, aria-labelledby text, `<label>` text, placeholder and title.
+- The rule splits camelCase and matches, among others:
+  - card and payment: `cc[_-]?(num|exp|csc)`, `ccnum`, `card` (as a word, or card number/holder/code/exp),
+    expiry/expiration date, cvc/cvv/csc;
+  - PINs and banking: `pin` (as a word), iban, routing, acct/account number;
+  - recovery: recovery code/key/phrase, backup code, seed phrase;
+  - 2FA: 2fa/mfa/totp/otp;
+  - keys and IDs: API key, secret, token, ssn, social security.
+- Word boundaries keep "spinner", "shipping", "pinned", "discard", "footprint" and "social media handle" out.
+  This is narrower than the bare `pin`/`card`/`recovery`/`social` words in the assessment, which would have
+  blocked ordinary fields.
+- `zbSecretValue`, also in marker blocks and identical in `logic.js` and `zbPage`: `valueOf` in `read_tree`
+  returns nothing for a value that looks like a token, whatever the field.
+- `zbFieldInfo` now returns `label` (was `nameAndId`); `background.js` passes it to `zbIsSensitiveField`.
+  Refusal messages list the new kinds.
+- `README.md` and `docs/amo-listing.md` now say "best effort, by field type, name and label".
+
+**Tests**
+- `tests/js/logic.test.js`:
+  - "finding 3: the injected copies … match exactly" extracts the marker blocks and compares them;
+  - a table of sensitive and ordinary names and labels.
+- `tests/browser/fields.html`, run by `tests/browser/run_overlay.py` in headless Zen:
+  - real fields labelled only by `<label>`, `aria-label`, `aria-labelledby` or placeholder are refused by
+    `type`, `form_input` and `key`;
+  - `read_tree` never shows their values, or a token-like value in an ordinary field;
+  - email, search and name still work.
+
+**Left**
+- A field with no type, name or label hints (a bare `<input>` next to the word "PIN" in a `<div>`) can't be
+  recognised. The docs say so.
+
+**Verify by hand**
+
+```bash
+python3 tests/browser/run_overlay.py
+```
+
+Expect `ALLPASS` for `fields.html`.

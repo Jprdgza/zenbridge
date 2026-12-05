@@ -17,7 +17,7 @@ You stay in control:
 - Claude only sees tabs it opened and tabs you hand it with the toolbar button. Your other tabs are invisible to it.
 - Turning Claude on takes a click. It turns itself off after 8 hours, and Alt+Shift+K turns it off at any time and revokes its access.
 - Going to any website is opt-in from the settings page. By default Claude stays on the sites you hand it plus localhost.
-- It never reads or fills password, one-time-code or card fields, never runs arbitrary JavaScript and never reads cookies or storage.
+- It doesn't read or fill sensitive fields such as passwords, one-time codes, card numbers, PINs, bank account numbers, recovery codes, API keys and tokens (best effort, recognised by field type, name and label), never runs arbitrary JavaScript and never reads cookies or storage.
 - Every file upload waits for you to click Allow in a zenbridge window that shows the files and the site receiving them. Keys, credentials and hidden files are always refused.
 - Claude asks before it moves between public websites and local addresses like localhost, before it opens a site it hasn't used yet (showing the whole address), and before it carries what it read on one site into another by typing, filling or clicking there.
 - While Claude works, the tab shows a glow, a "Claude is working in this tab" label and a moving cursor, so you can see what it's doing. Pages can't hide it: Claude won't act on a page that does.

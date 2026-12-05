@@ -73,16 +73,23 @@ function zbBadge(scope, url) {
   return zbInScope(scope, zbOriginOf(url)) ? { text: "ON", color: "#f38ba8" } : { text: "!!", color: "#f9e2af" };
 }
 
-// Typing is refused into password, one-time-code and credit-card fields (also when a
-// password field was toggled to type=text but kept its autocomplete or name).
-const ZB_SENSITIVE_AC = ["current-password", "new-password", "one-time-code"];
-const ZB_SENSITIVE_NAME = /pass(word|wd|code)|pwd|otp|cvc|cvv|card.?num|api.?key|secret|token|(?:^|[^a-z])ssn(?:[^a-z]|$)|social.?sec/i;
-function zbIsSensitiveField(tag, type, autocomplete, nameAndId) {
+// >>> zenbridge sensitive-field rule (finding 3). Kept identical in logic.js, zbType and zbPage (actions.js),
+// because injected code cannot import; tests/js/logic.test.js compares the copies. label = the field's name,
+// id and accessible name (aria-label, aria-labelledby text, <label> text, placeholder, title).
+const zbSensitiveRule = (tag, type, autocomplete, label) => {
   if (String(tag).toLowerCase() === "input" && String(type).toLowerCase() === "password") return true;
   const tokens = String(autocomplete || "").toLowerCase().split(/\s+/);
-  if (tokens.some((t) => t.startsWith("cc-") || ZB_SENSITIVE_AC.includes(t))) return true;
-  return ZB_SENSITIVE_NAME.test(String(nameAndId || ""));
-}
+  if (tokens.some((t) => t.startsWith("cc-") || ["current-password", "new-password", "one-time-code"].includes(t))) return true;
+  const text = String(label || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return /pass(word|wd|code|phrase)|(^|[^a-z])pwd|(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|otp[\s_-]?code|one[\s_-]?time[\s_-]?(code|pass)/.test(text) ||
+    /(^|[^a-z])(cvc|cvv|csc|cvn)([^a-z]|$)|cc[\s_-]?(num|exp|csc|cvv)|ccnum|(^|[^a-z])card([^a-z]|$)|card[\s_-]?(num|no([^a-z]|$)|holder|code|exp|security|verification)/.test(text) ||
+    /exp(iry|iration)?[\s_-]?date|(^|[^a-z])pin([^a-z]|$)|pin[\s_-]?(code|num)|(^|[^a-z])iban([^a-z]|$)|routing|(^|[^a-z])acct|account[\s_-]?(num|no([^a-z]|$))/.test(text) ||
+    /recovery[\s_-]?(code|key|phrase)|backup[\s_-]?code|seed[\s_-]?phrase|api[\s_-]?key|secret|token|(^|[^a-z])ssn([^a-z]|$)|social[\s_-]?sec/.test(text);
+};
+// <<< zenbridge sensitive-field rule
+// Typing, filling and reading values are refused for these fields (also when a password field was toggled to
+// type=text but kept its autocomplete, name or label). Best effort, by field type, name and label.
+function zbIsSensitiveField(tag, type, autocomplete, label) { return zbSensitiveRule(tag, type, autocomplete, label); }
 
 // inject_css may restyle a page but never make it load anything: url(), @import and friends
 // could leak page data to a server (attribute-selector exfiltration). Backslash escapes are
@@ -256,14 +263,17 @@ function zbVersionLess(a, b) {
 // them. Masked: user:password, query params with a secret-sounding name, and any path segment, query value
 // or fragment that looks like a token (ZB-5). common/zbcore.py:redact_url applies the same rules.
 const ZB_SECRET_PARAM = /token|key|secret|auth|sig|session|passw|pwd|code|credential|jwt|bearer|otp|ticket|nonce/i;
-function zbSecretValue(v) {
+// >>> zenbridge secret value (ZB-5, finding 3). Kept identical in logic.js and zbPage: a value that looks like a
+// token (JWT, long hex or UUID, long random string) is never shown, even in an ordinary-looking field.
+const zbSecretValue = (v) => {
   if (typeof v !== "string" || v.length < 10) return false;
   if (/^eyJ[A-Za-z0-9_-]{6,}/.test(v)) return true;  // JWT
   if (v.length < 20) return false;
   if (/^[0-9a-f-]+$/i.test(v) && v.replace(/-/g, "").length >= 16 && /[0-9]/.test(v)) return true;  // hex, UUID
   if (!/^[A-Za-z0-9_\-+/=.~%]+$/.test(v) || !/[A-Za-z]/.test(v) || !/[0-9]/.test(v)) return false;
   return (v.match(/[A-Za-z0-9]+/g) || []).some((run) => run.length >= 16);  // base64 / random; not word slugs
-}
+};
+// <<< zenbridge secret value
 function zbDecode(s) {
   try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch (e) { return s; }
 }

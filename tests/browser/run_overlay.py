@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs tests/browser/overlay.html and frames.html, each in a throwaway headless Zen (or Firefox) profile,
+"""Runs tests/browser/overlay.html, frames.html and fields.html, each in a throwaway headless Zen (or Firefox) profile,
 and prints the results.
 
     python3 tests/browser/run_overlay.py [/path/to/zen-or-firefox]
@@ -11,7 +11,7 @@ import http.server, os, subprocess, sys, tempfile, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BROWSER = sys.argv[1] if len(sys.argv) > 1 else "/Applications/Zen.app/Contents/MacOS/zen"
-PAGES = ["overlay.html", "frames.html"]
+PAGES = ["overlay.html", "frames.html", "fields.html"]
 result = {}
 done = threading.Event()
 

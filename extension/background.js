@@ -647,8 +647,8 @@ const TOOLS = {
   },
   async type(a, ctx) {
     const info = await inject(ctx, zbFieldInfo, { selector: a.selector, ref: a.ref });
-    if (info.found && zbIsSensitiveField(info.tag, info.type, info.autocomplete, info.nameAndId)) {
-      throw new ZbError("REFUSED", "refusing to type into a password or credit-card field", ctx.url);
+    if (info.found && zbIsSensitiveField(info.tag, info.type, info.autocomplete, info.label)) {
+      throw new ZbError("REFUSED", "refusing to type into a password, one-time-code, card, PIN, account number, recovery code, key, secret or token field", ctx.url);
     }
     const r = await inject(ctx, zbType, withoutTab(a));
     return { tag: String(r.tag).slice(0, 40), typed: Math.min(int(r.typed), 10000),

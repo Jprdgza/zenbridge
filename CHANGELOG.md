@@ -17,6 +17,13 @@ Fixes from the December 2026 security assessment.
   allow that crossing (and the other way round). Every URL returned to Claude
   (tab lists, `read_page` and `read_tree` addresses and links, `navigate`) has
   tokens and passwords masked.
+- **More fields count as sensitive.** Besides passwords, one-time codes and
+  card fields marked as such, zenbridge now refuses to type into, fill or read
+  fields whose name or label (aria-label, `<label>`, placeholder) says card
+  number, expiry, CVC, PIN, IBAN, routing or account number, recovery or backup
+  code, 2FA, API key, secret or token. `read_tree` also hides values that look
+  like a token in any field. It is best effort: an unlabelled field can't be
+  recognised.
 - **Tools carry MCP annotations** saying which only read and which act on the
   web, so Claude Code can treat them differently.
 - **Fixed:** a question about moving between public sites and local addresses

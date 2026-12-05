@@ -1096,7 +1096,7 @@ test("ZB-14: the folder goes to the prompt only, never into the page", async () 
 });
 
 // ------------------------------------------------------------ finding 1 (2026-12): moving data between sites
-const typable = { ...readable, zbFieldInfo: { ok: true, found: true, tag: "INPUT", type: "text", autocomplete: "", nameAndId: "q" },
+const typable = { ...readable, zbFieldInfo: { ok: true, found: true, tag: "INPUT", type: "text", autocomplete: "", label: "q" },
   zbType: { ok: true, tag: "input", typed: 3, method: "insertText" }, zbClick: { ok: true, tag: "button", text: "Go" },
   zbPage: (a) => (a.op === "key" ? { ok: true, tag: "input", pressed: 1 } : a.op === "form" ? { ok: true, tag: "input", kind: "text", applied: true } : { ok: true }) };
 async function twoPublicTabs(opts) {

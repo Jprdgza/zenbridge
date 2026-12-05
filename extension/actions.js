@@ -90,6 +90,18 @@ function zbClick(a, expectedOrigin, guard) {
 
 function zbFieldInfo(a, expectedOrigin) {
   if (location.origin !== expectedOrigin) return { ok: false, code: "OUT_OF_SCOPE", message: "page origin changed" };
+  // >>> zenbridge field label (finding 3). Kept identical in zbFieldInfo, zbType and zbPage.
+  const zbFieldLabel = (el) => {
+    const doc = el.ownerDocument || document;
+    const parts = ["name", "id", "aria-label", "placeholder", "title"].map((k) => el.getAttribute(k));
+    for (const id of String(el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).slice(0, 10)) {
+      const l = doc.getElementById(id);
+      if (l) parts.push(l.textContent);
+    }
+    try { for (const l of [...(el.labels || [])].slice(0, 5)) parts.push(l.textContent); } catch (e) { /* not a labelable element */ }
+    return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").slice(0, 1000);
+  };
+  // <<< zenbridge field label
   const byRef = (r) => { const reg = globalThis.__zbRefs, w = reg && reg.map.get(r), e = w && w.deref(); return e && e.isConnected ? e : null; };
   let el;
   // A focused same-origin iframe (Google Docs takes typing in one) passes focus to the element inside it.
@@ -109,9 +121,8 @@ function zbFieldInfo(a, expectedOrigin) {
   try { el = a.ref !== undefined ? byRef(a.ref) : a.selector !== undefined ? document.querySelector(a.selector) : document.activeElement; } catch (e) { el = null; }
   el = deep(el);
   if (!el) return { ok: true, found: false };
-  return { ok: true, found: true, tag: String(el.tagName), type: String(el.getAttribute("type") || ""),
-    autocomplete: String(el.getAttribute("autocomplete") || ""),
-    nameAndId: `${el.getAttribute("name") || ""} ${el.getAttribute("id") || ""}`.slice(0, 500) };
+  return { ok: true, found: true, tag: String(el.tagName), type: String(el.type || el.getAttribute("type") || ""),
+    autocomplete: String(el.getAttribute("autocomplete") || ""), label: zbFieldLabel(el) };
 }
 
 function zbType(a, expectedOrigin, guard) {
@@ -124,6 +135,32 @@ function zbType(a, expectedOrigin, guard) {
   }
   const res = (() => {
     const byRef = (r) => { const reg = globalThis.__zbRefs, w = reg && reg.map.get(r), e = w && w.deref(); return e && e.isConnected ? e : null; };
+    // >>> zenbridge sensitive-field rule (finding 3). Kept identical in logic.js, zbType and zbPage (actions.js),
+    // because injected code cannot import; tests/js/logic.test.js compares the copies. label = the field's name,
+    // id and accessible name (aria-label, aria-labelledby text, <label> text, placeholder, title).
+    const zbSensitiveRule = (tag, type, autocomplete, label) => {
+      if (String(tag).toLowerCase() === "input" && String(type).toLowerCase() === "password") return true;
+      const tokens = String(autocomplete || "").toLowerCase().split(/\s+/);
+      if (tokens.some((t) => t.startsWith("cc-") || ["current-password", "new-password", "one-time-code"].includes(t))) return true;
+      const text = String(label || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+      return /pass(word|wd|code|phrase)|(^|[^a-z])pwd|(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|otp[\s_-]?code|one[\s_-]?time[\s_-]?(code|pass)/.test(text) ||
+        /(^|[^a-z])(cvc|cvv|csc|cvn)([^a-z]|$)|cc[\s_-]?(num|exp|csc|cvv)|ccnum|(^|[^a-z])card([^a-z]|$)|card[\s_-]?(num|no([^a-z]|$)|holder|code|exp|security|verification)/.test(text) ||
+        /exp(iry|iration)?[\s_-]?date|(^|[^a-z])pin([^a-z]|$)|pin[\s_-]?(code|num)|(^|[^a-z])iban([^a-z]|$)|routing|(^|[^a-z])acct|account[\s_-]?(num|no([^a-z]|$))/.test(text) ||
+        /recovery[\s_-]?(code|key|phrase)|backup[\s_-]?code|seed[\s_-]?phrase|api[\s_-]?key|secret|token|(^|[^a-z])ssn([^a-z]|$)|social[\s_-]?sec/.test(text);
+    };
+    // <<< zenbridge sensitive-field rule
+    // >>> zenbridge field label (finding 3). Kept identical in zbFieldInfo, zbType and zbPage.
+    const zbFieldLabel = (el) => {
+      const doc = el.ownerDocument || document;
+      const parts = ["name", "id", "aria-label", "placeholder", "title"].map((k) => el.getAttribute(k));
+      for (const id of String(el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).slice(0, 10)) {
+        const l = doc.getElementById(id);
+        if (l) parts.push(l.textContent);
+      }
+      try { for (const l of [...(el.labels || [])].slice(0, 5)) parts.push(l.textContent); } catch (e) { /* not a labelable element */ }
+      return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").slice(0, 1000);
+    };
+    // <<< zenbridge field label
     let el;
     try { el = a.ref !== undefined ? byRef(a.ref) : a.selector !== undefined ? document.querySelector(a.selector) : document.activeElement; } catch (e) {
       return { ok: false, code: "INVALID", message: "invalid CSS selector" };
@@ -147,13 +184,8 @@ function zbType(a, expectedOrigin, guard) {
     const doc = (el && el.ownerDocument) || document, win = doc.defaultView || globalThis;
     if (!el || el === doc.body || el === doc.documentElement) return { ok: false, code: "INVALID", message: "no target: give a selector or focus an element first" };
     const tag = String(el.tagName).toLowerCase();
-    // Same rule as zbIsSensitiveField in logic.js, repeated because injected code cannot import.
-    const acTokens = String(el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
-    const nameAndId = `${el.getAttribute("name") || ""} ${el.getAttribute("id") || ""}`;
-    if ((tag === "input" && String(el.type).toLowerCase() === "password") ||
-        acTokens.some((t) => t.startsWith("cc-") || ["current-password", "new-password", "one-time-code"].includes(t)) ||
-        /pass(word|wd|code)|pwd|otp|cvc|cvv|card.?num|api.?key|secret|token|(?:^|[^a-z])ssn(?:[^a-z]|$)|social.?sec/i.test(nameAndId)) {
-      return { ok: false, code: "REFUSED", message: "refusing to type into a password, one-time-code or credit-card field" };
+    if (el.getAttribute && zbSensitiveRule(tag, el.type, el.getAttribute("autocomplete"), zbFieldLabel(el))) {
+      return { ok: false, code: "REFUSED", message: "refusing to type into a password, one-time-code, card, PIN, account number, recovery code, key, secret or token field" };
     }
     const isField = tag === "input" || tag === "textarea";
     if (!isField && !el.isContentEditable) {
@@ -515,14 +547,44 @@ function zbPage(a, expectedOrigin, guard) {
     const r = el.getBoundingClientRect();
     return { el, x: r.left + r.width / 2, y: r.top + r.height / 2 };
   };
-  // Same rule as zbIsSensitiveField in logic.js (injected code cannot import).
-  const sensitive = (el) => {
-    if (!el || !el.getAttribute) return false;
-    const ac = String(el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
-    return (tagOf(el) === "input" && String(el.type).toLowerCase() === "password") ||
-      ac.some((t) => t.startsWith("cc-") || ["current-password", "new-password", "one-time-code"].includes(t)) ||
-      /pass(word|wd|code)|pwd|otp|cvc|cvv|card.?num|api.?key|secret|token|(?:^|[^a-z])ssn(?:[^a-z]|$)|social.?sec/i.test(`${el.getAttribute("name") || ""} ${el.getAttribute("id") || ""}`);
+  // >>> zenbridge sensitive-field rule (finding 3). Kept identical in logic.js, zbType and zbPage (actions.js),
+  // because injected code cannot import; tests/js/logic.test.js compares the copies. label = the field's name,
+  // id and accessible name (aria-label, aria-labelledby text, <label> text, placeholder, title).
+  const zbSensitiveRule = (tag, type, autocomplete, label) => {
+    if (String(tag).toLowerCase() === "input" && String(type).toLowerCase() === "password") return true;
+    const tokens = String(autocomplete || "").toLowerCase().split(/\s+/);
+    if (tokens.some((t) => t.startsWith("cc-") || ["current-password", "new-password", "one-time-code"].includes(t))) return true;
+    const text = String(label || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+    return /pass(word|wd|code|phrase)|(^|[^a-z])pwd|(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|otp[\s_-]?code|one[\s_-]?time[\s_-]?(code|pass)/.test(text) ||
+      /(^|[^a-z])(cvc|cvv|csc|cvn)([^a-z]|$)|cc[\s_-]?(num|exp|csc|cvv)|ccnum|(^|[^a-z])card([^a-z]|$)|card[\s_-]?(num|no([^a-z]|$)|holder|code|exp|security|verification)/.test(text) ||
+      /exp(iry|iration)?[\s_-]?date|(^|[^a-z])pin([^a-z]|$)|pin[\s_-]?(code|num)|(^|[^a-z])iban([^a-z]|$)|routing|(^|[^a-z])acct|account[\s_-]?(num|no([^a-z]|$))/.test(text) ||
+      /recovery[\s_-]?(code|key|phrase)|backup[\s_-]?code|seed[\s_-]?phrase|api[\s_-]?key|secret|token|(^|[^a-z])ssn([^a-z]|$)|social[\s_-]?sec/.test(text);
   };
+  // <<< zenbridge sensitive-field rule
+  // >>> zenbridge field label (finding 3). Kept identical in zbFieldInfo, zbType and zbPage.
+  const zbFieldLabel = (el) => {
+    const doc = el.ownerDocument || document;
+    const parts = ["name", "id", "aria-label", "placeholder", "title"].map((k) => el.getAttribute(k));
+    for (const id of String(el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).slice(0, 10)) {
+      const l = doc.getElementById(id);
+      if (l) parts.push(l.textContent);
+    }
+    try { for (const l of [...(el.labels || [])].slice(0, 5)) parts.push(l.textContent); } catch (e) { /* not a labelable element */ }
+    return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").slice(0, 1000);
+  };
+  // <<< zenbridge field label
+  // >>> zenbridge secret value (ZB-5, finding 3). Kept identical in logic.js and zbPage: a value that looks like a
+  // token (JWT, long hex or UUID, long random string) is never shown, even in an ordinary-looking field.
+  const zbSecretValue = (v) => {
+    if (typeof v !== "string" || v.length < 10) return false;
+    if (/^eyJ[A-Za-z0-9_-]{6,}/.test(v)) return true;  // JWT
+    if (v.length < 20) return false;
+    if (/^[0-9a-f-]+$/i.test(v) && v.replace(/-/g, "").length >= 16 && /[0-9]/.test(v)) return true;  // hex, UUID
+    if (!/^[A-Za-z0-9_\-+/=.~%]+$/.test(v) || !/[A-Za-z]/.test(v) || !/[0-9]/.test(v)) return false;
+    return (v.match(/[A-Za-z0-9]+/g) || []).some((run) => run.length >= 16);  // base64 / random; not word slugs
+  };
+  // <<< zenbridge secret value
+  const sensitive = (el) => !!el && !!el.getAttribute && zbSensitiveRule(tagOf(el), el.type, el.getAttribute("autocomplete"), zbFieldLabel(el));
   const mouse = (el, type, x, y, extra = {}) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, {
     bubbles: !/enter|leave/.test(type), cancelable: true, composed: true, clientX: x, clientY: y, view: window,
     pointerId: 1, pointerType: "mouse", isPrimary: true, ...extra }));
@@ -593,7 +655,9 @@ function zbPage(a, expectedOrigin, guard) {
     if (sensitive(el)) return null;
     if (el.localName === "select") { const o = el.selectedOptions && el.selectedOptions[0]; return o ? clean(o.text) : ""; }
     if (el.localName === "textarea" ||
-        (el.localName === "input" && !["checkbox", "radio", "button", "submit", "reset", "image", "file", "hidden"].includes(el.type))) return clean(el.value);
+        (el.localName === "input" && !["checkbox", "radio", "button", "submit", "reset", "image", "file", "hidden"].includes(el.type))) {
+      return zbSecretValue(String(el.value || "").trim()) ? null : clean(el.value);  // finding 3: a token-like value stays hidden
+    }
     return null;
   };
   const visible = (el) => {
@@ -904,7 +968,7 @@ function zbPage(a, expectedOrigin, guard) {
     if (a.op === "form") {
       const el = resolve(a).el;
       const tag = tagOf(el), type = String(el.type || "").toLowerCase();
-      if (sensitive(el)) throw fail("REFUSED", "refusing to fill a password, one-time-code or credit-card field");
+      if (sensitive(el)) throw fail("REFUSED", "refusing to fill a password, one-time-code, card, PIN, account number, recovery code, key, secret or token field");
       const checkable = tag === "input" && (type === "checkbox" || type === "radio");
       let checked = a.checked;
       if (checked === undefined && checkable && /^(true|false|on|off|yes|no|checked|unchecked)$/i.test(a.value)) checked = /^(true|on|yes|checked)$/i.test(a.value);

@@ -50,8 +50,10 @@ Claude only sees tabs it opened itself and tabs you hand to it. Everything else
 in your browser is invisible to it.
 
 What it deliberately can't do: run arbitrary JavaScript, read cookies or
-storage, read or fill password, one-time-code, card, API key, secret, token or SSN
-fields, upload a file without your OK, upload files from anywhere but
+storage, read or fill sensitive fields (passwords, one-time and 2FA codes, card
+numbers, expiry and security codes, PINs, bank and account numbers, recovery
+codes, API keys, secrets, tokens, SSNs; best effort, recognised by field type,
+name and label), upload a file without your OK, upload files from anywhere but
 `~/Downloads`, `~/Desktop` and folders you list, or inject CSS that loads
 anything (`url()`, `@import`, ...), since that could leak page data.
 
@@ -167,8 +169,9 @@ link on the Turn Claude on page):
   and from there to Claude Code, which sends them to Anthropic as part of your
   conversation. That's why the add-on declares website content and browsing
   activity at install time. `read_tree` includes the values of ordinary form
-  fields so Claude can check what it filled in; password, one-time-code and
-  card fields are never read.
+  fields so Claude can check what it filled in. Sensitive fields (see above;
+  best effort, by field type, name and label) and values that look like a
+  token or key are never read.
 - The console and network logs are only kept for tabs Claude can see, start
   when Claude first asks for them, and stay in browser memory. URL parameters
   with secret-sounding names, and path segments, values and fragments that look

@@ -109,11 +109,40 @@ test("sensitive fields", () => {
   for (const n of ["classname ", "lessons ", "session_name "]) assert.ok(!L.zbIsSensitiveField("input", "text", "", n), n);
 });
 
-test("the injected copies of the sensitive-name rule match logic.js", () => {
-  const rule = String(L.zbIsSensitiveField).match(/ZB_SENSITIVE_NAME/) && fs.readFileSync(path.join(EXT, "logic.js"), "utf8")
-    .match(/const ZB_SENSITIVE_NAME = \/(.+)\/i;/)[1];
+// Finding 3: one rule, kept word for word in logic.js and the injected functions (which cannot import).
+function blocks(src, name) {
+  const re = new RegExp(`^([ ]*)// >>> zenbridge ${name}[^\\n]*\\n([\\s\\S]*?)^[ ]*// <<< zenbridge ${name}$`, "gm");
+  return [...src.matchAll(re)].map((m) => m[2].split("\n").map((l) => l.slice(m[1].length)).join("\n"));
+}
+test("finding 3: the injected copies of the sensitive-field rule, field label and secret value match exactly", () => {
+  const logic = fs.readFileSync(path.join(EXT, "logic.js"), "utf8");
   const actions = fs.readFileSync(path.join(EXT, "actions.js"), "utf8");
-  assert.strictEqual(actions.split(`/${rule}/i.test(`).length - 1, 2);
+  for (const [name, inLogic, inActions] of [["sensitive-field rule", 1, 2], ["field label", 0, 3], ["secret value", 1, 1]]) {
+    const all = [...blocks(logic, name), ...blocks(actions, name)];
+    assert.strictEqual(blocks(logic, name).length, inLogic, name);
+    assert.strictEqual(blocks(actions, name).length, inActions, name);
+    for (const b of all) assert.strictEqual(b, all[0], `${name}: copies differ`);
+  }
+  // The functions that use them really contain them.
+  const A = require(path.join(EXT, "actions.js"));
+  assert.ok(String(A.zbType).includes("const zbSensitiveRule"));
+  assert.ok(String(A.zbPage).includes("const zbSensitiveRule") && String(A.zbPage).includes("const zbSecretValue"));
+  assert.ok(String(A.zbFieldInfo).includes("const zbFieldLabel"));
+});
+
+test("finding 3: card, PIN, bank, expiry, recovery, 2FA, key, secret and token fields are sensitive by name or label", () => {
+  for (const n of ["cc_number", "ccnum", "cc-exp", "cc_csc", "ccNumber", "cardNumber", "Card number", "card_no", "Card",
+    "Name on card holder", "cardholder", "CVC", "cvv2 x", "Security code csc", "PIN", "pin_code", "Enter your PIN", "IBAN",
+    "Routing number", "acct_no", "Account number", "account-num", "Expiry date", "exp_date", "Expiration date", "expiry-date",
+    "Recovery codes", "recovery_key", "Backup code", "backup-code", "seed phrase", "2FA code", "mfaCode", "totp", "OTP", "otpCode",
+    "API key", "apiKey", "Secret key", "client_secret", "Access token", "SSN", "Social security number", "Password", "passphrase"]) {
+    assert.ok(L.zbIsSensitiveField("input", "text", "", n), n);
+  }
+  for (const n of ["email", "Email address", "search q", "Search", "full_name", "Name", "username", "Address line 1", "city",
+    "Phone", "Message", "Spinner speed", "shipping", "pinned note", "discard reason", "Footprint", "classname", "lessons",
+    "session_name", "Social media handle", "Company"]) {
+    assert.ok(!L.zbIsSensitiveField("input", "text", "", n), n);
+  }
 });
 
 test("tab_open allowance", () => {
