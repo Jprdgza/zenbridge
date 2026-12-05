@@ -510,6 +510,10 @@ async function settled(tabId, before) {
   return tab;
 }
 const withoutTab = ({ tabId, ...rest }) => rest;
+// Finding 2: links in read_tree output (href="...") go through the same URL redaction as everything else.
+const redactHrefs = (tree) => tree.replace(/ href=("(?:[^"\\\n]|\\.){0,600}")/g, (m, q) => {
+  try { return ` href=${JSON.stringify(zbRedactUrl(JSON.parse(q)).slice(0, 300))}`; } catch (e) { return " href=\"\""; }
+});
 
 const TOOLS = {
   async tabs_list() {
@@ -517,10 +521,16 @@ const TOOLS = {
     for (const [tabId, scope] of [...armed]) {
       let tab;
       try { tab = await browser.tabs.get(tabId); } catch (e) { disarm(tabId); continue; }
-      const inScope = zbInScope(scope, zbOriginOf(tab.url));
+      const origin = zbOriginOf(tab.url);
+      const inScope = zbInScope(scope, origin);
+      const zone = zoneOf(origin);
+      // Finding 2: listing tabs is reading them. Once Claude has worked in the other zone, a tab's title and URL
+      // (a Jupyter ?token=, an admin page's name) stay hidden until you allow that crossing; only its zone shows.
+      const hidden = crossing.touched.has(zone === "local" ? "public" : "local") && !crossing.approved.has(zbCrossingKey(origin, zone === "local"));
       // Out-of-scope pages may carry secrets in URL/title: report only that the tab left scope.
-      tabs.push({ tabId, title: inScope ? String(tab.title || "").slice(0, 200) : "",
-        url: inScope ? String(tab.url || "").slice(0, 2048) : "", active: !!tab.active, inScope });
+      const show = inScope && !hidden;
+      tabs.push({ tabId, title: show ? String(tab.title || "").slice(0, 200) : "",
+        url: show ? zbRedactUrl(tab.url) : "", active: !!tab.active, inScope, ...(inScope ? { zone } : {}) });
     }
     return { tabs, session };
   },
@@ -571,14 +581,14 @@ const TOOLS = {
       await (a.history === "back" ? browser.tabs.goBack(ctx.tab.id) : browser.tabs.goForward(ctx.tab.id));
       const tab = await settled(ctx.tab.id, before);
       // Report where history landed, but never the URL of a page outside this tab's scope.
-      const url = zbInScope(ctx.scope, zbOriginOf(tab.url)) ? str(tab.url, 2048) : "(a page outside this tab's scope)";
+      const url = zbInScope(ctx.scope, zbOriginOf(tab.url)) ? zbRedactUrl(tab.url) : "(a page outside this tab's scope)";
       return { tabId: ctx.tab.id, url };
     }
     if (!zbInScope(ctx.scope, zbOriginOf(a.url))) throw new ZbError("OUT_OF_SCOPE", "target origin is not in this tab's scope", ctx.url);
     await checkDestination(a.url, ctx.url);
     await browser.tabs.update(ctx.tab.id, { url: a.url });
     await settled(ctx.tab.id, before);
-    return { tabId: ctx.tab.id, url: a.url };
+    return { tabId: ctx.tab.id, url: zbRedactUrl(a.url) };
   },
   async reload(a) {
     const reloaded = [];
@@ -627,8 +637,8 @@ const TOOLS = {
     const r = await inject(ctx, zbReadText, { maxChars: a.maxChars || 20000 });
     const links = (Array.isArray(r.links) ? r.links : []).slice(0, 100)
       .filter((l) => l && typeof l.text === "string" && typeof l.href === "string" && zbOriginOf(l.href))
-      .map((l) => ({ text: l.text.slice(0, 120), href: l.href.slice(0, 2048) }));
-    return { title: String(r.title || "").slice(0, 200), url: String(ctx.url).slice(0, 2048),
+      .map((l) => ({ text: l.text.slice(0, 120), href: zbRedactUrl(l.href) }));
+    return { title: String(r.title || "").slice(0, 200), url: zbRedactUrl(ctx.url),
       text: String(r.text || "").slice(0, a.maxChars || 20000), truncated: !!r.truncated, links };
   },
   async click(a, ctx) {
@@ -665,7 +675,7 @@ const TOOLS = {
   async read_tree(a, ctx) {
     const max = a.maxChars || 50000;
     const r = await inject(ctx, zbPage, { op: "tree", filter: a.filter || "all", depth: a.depth || 30, ref: a.ref, maxChars: max });
-    return { title: str(r.title, 200), url: str(ctx.url, 2048), tree: str(r.tree, max), truncated: !!r.truncated,
+    return { title: str(r.title, 200), url: zbRedactUrl(ctx.url), tree: str(redactHrefs(str(r.tree, max)), max), truncated: !!r.truncated,
       nodes: Math.min(int(r.nodes), 1000000) };
   },
   async find(a, ctx) {

@@ -71,3 +71,34 @@ python3 -m unittest discover -s tests
 2. Ask Claude to read one site, then type into a search box on the other. A "Let Claude enter data on this
    site?" window lists the first site.
 3. Ask Claude to open `https://example.org/?q=test`. A "Let Claude open this page?" window shows the whole URL.
+
+## 2. `tabs_list` bypasses the public/local crossing check (Low)
+
+**Changed**
+- `extension/background.js` `tabs_list`:
+  - every in-scope tab gets a `zone` (`local` / `public`);
+  - when Claude has touched the other zone and the tab's crossing key isn't in `crossing.approved`, `title`
+    and `url` come back empty;
+  - out-of-scope tabs don't get a zone, so their zone isn't leaked either.
+- `zbRedactUrl` is applied to URLs from:
+  - `tabs_list` and `navigate` (both the new URL and history);
+  - `read_page`: page URL and link hrefs;
+  - `read_tree`: page URL, and `href="..."` inside the tree text (new `redactHrefs`).
+- `tab_open` returns no URL, so it needed no change.
+- `schema/tools.json`: optional `zone` on `tabs_list` items; the description explains the hiding.
+- `README.md` Privacy, `CHANGELOG.md`.
+
+**Tests** (`tests/js/background.test.js`, "finding 2:")
+- after reading a public tab, the local tab (a Jupyter `?token=` URL) shows `title: ""`, `url: ""` and
+  `zone: "local"`, and shows again once allowed;
+- the same in the public direction;
+- `token=` comes back `REDACTED` from `tabs_list`, `read_page` (url and links), `read_tree` (url and tree
+  hrefs) and `navigate`.
+
+**Left**
+- `click`/`hover` results include element text, not URLs, so they are unchanged.
+
+**Verify by hand**
+1. Hand Claude a `localhost` tab and a public one.
+2. Have Claude read the public page.
+3. Ask for `tabs_list`: the local tab shows only `"zone": "local"`.

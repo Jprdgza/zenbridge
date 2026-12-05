@@ -174,7 +174,7 @@
  },
  "tools": {
   "tabs_list": {
-   "description": "List the tabs Claude may use (tabId, title, url, active, inScope) and whether a Claude session is active. If the list is empty but session is true, open your own tabs with tab_open.",
+   "description": "List the tabs Claude may use (tabId, title, url, active, inScope) and whether a Claude session is active. If the list is empty but session is true, open your own tabs with tab_open. Once Claude has worked on public sites, local tabs (and the other way round) show only their zone, with no title or URL, until the user allows that crossing.",
    "args": {
     "type": "object",
     "additionalProperties": false,
@@ -220,6 +220,13 @@
         },
         "inScope": {
          "type": "boolean"
+        },
+        "zone": {
+         "type": "string",
+         "enum": [
+          "local",
+          "public"
+         ]
         }
        }
       }

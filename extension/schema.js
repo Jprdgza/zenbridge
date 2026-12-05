@@ -1860,7 +1860,7 @@ const ZB_SCHEMA = {
     "properties": {},
     "type": "object"
    },
-   "description": "List the tabs Claude may use (tabId, title, url, active, inScope) and whether a Claude session is active. If the list is empty but session is true, open your own tabs with tab_open.",
+   "description": "List the tabs Claude may use (tabId, title, url, active, inScope) and whether a Claude session is active. If the list is empty but session is true, open your own tabs with tab_open. Once Claude has worked on public sites, local tabs (and the other way round) show only their zone, with no title or URL, until the user allows that crossing.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1888,6 +1888,13 @@ const ZB_SCHEMA = {
         },
         "url": {
          "maxLength": 2048,
+         "type": "string"
+        },
+        "zone": {
+         "enum": [
+          "local",
+          "public"
+         ],
          "type": "string"
         }
        },

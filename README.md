@@ -173,7 +173,12 @@ link on the Turn Claude on page):
   when Claude first asks for them, and stay in browser memory. URL parameters
   with secret-sounding names, and path segments, values and fragments that look
   like tokens (JWTs, long hex or UUIDs, long random strings), are replaced with
-  `REDACTED`.
+  `REDACTED`. The same masking applies to every URL Claude gets back: tab
+  lists, page and link addresses, and where `navigate` landed.
+- Once Claude has worked on public websites, `tabs_list` shows your local tabs
+  (and the other way round) only as "local" or "public", with no title or URL,
+  until you allow that crossing. A local page's address can hold a login token
+  (Jupyter's `?token=`, for example).
 - Every action is logged locally to `~/Library/Logs/zenbridge/actions.jsonl`
   (`~/.local/state/zenbridge/` on Linux): time, tool, tab, URL and outcome.
   Text Claude types, keys it presses, form values, uploaded file contents and

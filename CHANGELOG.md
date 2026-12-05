@@ -12,6 +12,11 @@ Fixes from the December 2026 security assessment.
   first time it types, fills a form, presses keys or clicks on another site
   asks too (once per pair of sites). In go-anywhere mode an address with more
   than 200 characters after the `?` or `#` always asks.
+- **`tabs_list` respects the public/local line.** Once Claude has worked on
+  public sites, local tabs show only their zone, with no title or URL, until you
+  allow that crossing (and the other way round). Every URL returned to Claude
+  (tab lists, `read_page` and `read_tree` addresses and links, `navigate`) has
+  tokens and passwords masked.
 - **Tools carry MCP annotations** saying which only read and which act on the
   web, so Claude Code can treat them differently.
 - **Fixed:** a question about moving between public sites and local addresses

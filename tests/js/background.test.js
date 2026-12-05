@@ -1195,3 +1195,53 @@ test("finding 1: if the tab moves to another site while you decide, nothing is t
   assert.ok(r.error && ["REFUSED", "OUT_OF_SCOPE"].includes(r.error.code));
   assert.ok(!b.calls.some((c) => c[2] === "zbType"));
 });
+
+// ------------------------------------------------------------ finding 2: tabs_list and the public/local line
+test("finding 2: after Claude reads a public tab, tabs_list hides local tabs' title and URL until you allow it", async () => {
+  const b = load({ page: readable, confirm: "deny" });
+  b.tabs[1].url = "http://localhost:8888/lab?token=abc123def456abc123def456";
+  b.tabs[1].title = "JupyterLab - secret-project";
+  await b.click(1);
+  await b.click(3);
+  let list = (await b.call("tabs_list", {})).result.tabs;
+  assert.deepStrictEqual(list.map((t) => [t.tabId, t.zone]), [[1, "local"], [3, "public"]]);
+  assert.strictEqual(list[0].title, "JupyterLab - secret-project", "nothing public read yet");
+  assert.ok((await b.call("read_page", { tabId: 3 })).ok);
+  list = (await b.call("tabs_list", {})).result.tabs;
+  assert.deepStrictEqual(list[0], { tabId: 1, title: "", url: "", active: true, inScope: true, zone: "local" });
+  assert.strictEqual(list[1].title, "GitHub", "the public tab still shows");
+
+  const ok = load({ page: readable, confirm: "allow" });
+  ok.tabs[1].title = "Dev app";
+  await ok.click(1);
+  await ok.click(3);
+  await ok.call("read_page", { tabId: 3 });
+  assert.ok((await ok.call("read_page", { tabId: 1 })).ok, "you allow the local tab");
+  assert.strictEqual((await ok.call("tabs_list", {})).result.tabs[0].title, "Dev app", "allowed: shown again");
+});
+
+test("finding 2: and after local work, public tabs are hidden the same way", async () => {
+  const b = load({ page: readable, confirm: "deny" });
+  await b.click(1);
+  await b.click(3);
+  assert.ok((await b.call("read_page", { tabId: 1 })).ok);
+  const list = (await b.call("tabs_list", {})).result.tabs;
+  assert.deepStrictEqual([list[1].title, list[1].url, list[1].zone], ["", "", "public"]);
+});
+
+test("finding 2: URLs Claude gets back from tabs_list, navigate, read_page and read_tree are redacted", async () => {
+  const tok = "token=abc123def456abc123def456";
+  const b = load({ goAnywhere: true, confirm: "allow", page: {
+    zbReadText: { ok: true, title: "t", text: "x", truncated: false, links: [{ text: "go", href: `https://github.com/r?${tok}` }] },
+    zbPage: { ok: true, title: "t", tree: `link "go" href="https://github.com/r?${tok}" ref=ref_1`, truncated: false, nodes: 1 } } });
+  b.tabs[3].url = `https://github.com/x?${tok}`;
+  await b.click(3);
+  const listed = (await b.call("tabs_list", {})).result.tabs[0].url;
+  const page = (await b.call("read_page", { tabId: 3 })).result;
+  const tree = (await b.call("read_tree", { tabId: 3 })).result;
+  const nav = (await b.call("navigate", { tabId: 3, url: `https://github.com/y?${tok}` })).result;
+  for (const s of [listed, page.url, page.links[0].href, tree.url, tree.tree, nav.url]) {
+    assert.ok(!s.includes("abc123def456"), s);
+    assert.ok(s.includes("REDACTED"), s);
+  }
+});
