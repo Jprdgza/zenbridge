@@ -39,6 +39,9 @@ Fixes from the December 2026 security assessment.
   tab like any other tool. In Claude's tabs, a page load that would cross the
   line without your OK (a redirect, a link it clicked) is cancelled before the
   request is sent.
+- **Build tools updated.** web-ext is now 10.9.0 (pinned exactly), which
+  clears the critical and high advisories in 8.10.0's dependencies. CI runs
+  `npm audit --audit-level=high` on them before every release.
 - **Tools carry MCP annotations** saying which only read and which act on the
   web, so Claude Code can treat them differently.
 - **Fixed:** a question about moving between public sites and local addresses

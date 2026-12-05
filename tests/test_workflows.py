@@ -64,6 +64,25 @@ class Workflows(unittest.TestCase):
         self.assertIn("package-ecosystem: github-actions", text)
         self.assertIn("package-ecosystem: npm", text)
 
+    def test_ci_audits_the_build_tools(self):
+        """Finding 7: the web-ext tree the signing job uses is audited on every CI run (release runs CI first)."""
+        ci = read(os.path.join(WF, "ci.yml"))
+        self.assertRegex(ci, r"(?m)^\s+run: npm audit --package-lock-only --audit-level=(high|moderate|low)\s*$")
+        self.assertIn("workflow_call", ci, "release.yml reuses CI, so the audit gates releases")
+        self.assertIn("uses: ./.github/workflows/ci.yml", read(os.path.join(WF, "release.yml")))
+
+    def test_lint_never_runs_next_to_the_signing_keys(self):
+        release = read(os.path.join(WF, "release.yml"))
+        sign = release[release.index("\n  sign:"):release.index("\n  pages:")]
+        self.assertIn("secrets.AMO_API_KEY", sign)
+        self.assertNotIn("web-ext lint", sign)
+        self.assertNotIn("npm run lint", sign)
+
+    def test_web_ext_is_new_enough(self):
+        """web-ext 8.x pulled in critical advisories; 10.9.0 is the floor."""
+        want = json.loads(read(os.path.join(ROOT, "package.json")))["devDependencies"]["web-ext"]
+        self.assertGreaterEqual(tuple(int(x) for x in want.split(".")), (10, 9, 0))
+
     def test_release_keeps_its_guards(self):
         text = read(os.path.join(WF, "release.yml"))
         self.assertIn('tags: ["v*"]', text)

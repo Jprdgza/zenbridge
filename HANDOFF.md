@@ -260,3 +260,39 @@ Expect `ALLPASS` for `fields.html`.
 **Verify by hand**
 1. Hand Claude a public tab and have it read the page.
 2. In that tab's console run `location = "http://192.168.1.1/"`. The load is cancelled (network error page).
+
+## 7. Outdated build toolchain in the signing job (Low)
+
+**Changed**
+- `package.json` / `package-lock.json`: `web-ext` is pinned exactly to `10.9.0` (was `8.10.0`), installed
+  with `npm install --save-exact --ignore-scripts`.
+  - `npm audit --package-lock-only` now reports 3 moderate advisories, none high or critical. They come from
+    `minimatch` under `multimatch` (GHSA-c859-jr93-m5j4, about `minimatch.escape()`, which web-ext doesn't
+    rely on for anything untrusted).
+- New lint warning fixed: `KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION`.
+  `browser_specific_settings.gecko_android.strict_min_version` is now `142.0`; desktop stays `140.0`.
+  Documented in `extension/manifest.README.md`.
+  - `web-ext lint --warnings-as-errors`: 0 errors, 0 warnings, 0 notices.
+- `.github/workflows/ci.yml`: new step `npm audit --package-lock-only --audit-level=high` in the `lint`
+  job. `release.yml` runs CI first (`uses: ./.github/workflows/ci.yml`), so a high advisory blocks a
+  release.
+- `web-ext lint` already ran only in CI's `lint` job, which has no secrets. The signing job only runs
+  `web-ext build`/`sign`, which need the keys, so nothing moved. A test now pins that down.
+- `--ignore-scripts` and the SHA pins are unchanged.
+- `docs/releasing.md`, `CHANGELOG.md`.
+
+**Tests** (`tests/test_workflows.py`)
+- `test_ci_audits_the_build_tools`;
+- `test_lint_never_runs_next_to_the_signing_keys`;
+- `test_web_ext_is_new_enough`;
+- the existing exact-pin and lockfile checks pass with 10.9.0.
+
+**Left**
+- The 3 moderate advisories. Dependabot (npm, weekly) will propose the fix when web-ext ships one. Review
+  it, since it runs next to the key.
+
+**Verify by hand**
+
+```bash
+npm ci --ignore-scripts && npm audit --package-lock-only --audit-level=high && npm run lint
+```

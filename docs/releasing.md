@@ -46,8 +46,10 @@ The release job can hold the AMO signing key, so nothing it runs may change unde
   `npm ci --ignore-scripts`. Run it locally the same way:
 
   ```bash
-  npm ci --ignore-scripts && npm run lint
+  npm ci --ignore-scripts && npm audit --package-lock-only --audit-level=high && npm run lint
   ```
+
+  CI runs the same audit, and `web-ext lint` runs in CI's own job, never in the signing job.
 
 - Checkouts don't keep the GitHub token (`persist-credentials: false`).
 - `tests/test_workflows.py` fails if any of this regresses.

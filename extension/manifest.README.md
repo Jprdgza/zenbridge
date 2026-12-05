@@ -38,6 +38,9 @@ JSON has no comments, so this file documents every permission.
 
 ## Other keys
 
+- `browser_specific_settings.gecko_android.strict_min_version`: 142.0, the first Firefox for Android that
+  understands `data_collection_permissions` (web-ext 10 lint warns otherwise). zenbridge needs a desktop browser
+  for its companion app; desktop stays at 140.0.
 - `content_security_policy`: `script-src 'self'; object-src 'none'`, which rules out `eval` and remote scripts.
 - `options_ui`: the settings page (`pages/options.html`).
 - `commands.disarm-all`: Alt+Shift+K disarms every tab and turns Claude off.
