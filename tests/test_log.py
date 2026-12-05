@@ -120,10 +120,11 @@ class LogTest(unittest.TestCase):
     def test_confirm_tools_wait_longer_than_the_question(self):
         """The host must still be waiting when you answer zenbridge's 60 s question."""
         limits = zh.zbcore.LIMITS
-        for tool in ("file_upload", "tab_open", "navigate"):
+        # Finding 1: any tool that reaches a page can ask (new site, data between sites, public/local crossing).
+        for tool in ("file_upload", "tab_open", "navigate", "click", "type", "key", "form_input", "read_page", "reload"):
             self.assertGreater(zh.zbcore.timeout_for(tool), limits["confirmTimeoutSeconds"], tool)
-        self.assertEqual(zh.zbcore.timeout_for("click"), limits["timeoutSeconds"])
-        self.assertEqual(zh.zbcore.timeout_for("screenshot"), limits["screenshotTimeoutSeconds"])
+        self.assertEqual(zh.zbcore.timeout_for("tabs_list"), limits["timeoutSeconds"])
+        self.assertEqual(zh.zbcore.timeout_for("screenshot"), limits["screenshotTimeoutSeconds"] + limits["confirmTimeoutSeconds"])
 
     def test_typed_text_and_css_are_not_logged(self):
         log = zh.ActionLog(self.path)

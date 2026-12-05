@@ -237,6 +237,30 @@ class McpTest(unittest.TestCase):
             self.assertNotIn("x-oneOfGroups", json.dumps(t["inputSchema"]))
             self.assertEqual(t["inputSchema"]["additionalProperties"], False)
 
+    def test_tools_list_annotations(self):
+        """Finding 1: every tool says whether it only reads, and which ones act on the open web."""
+        tools = {t["name"]: t for t in mcp.handle(rpc("tools/list"), FakeBridge())["result"]["tools"]}
+        read_only = {"tabs_list", "read_page", "read_tree", "find", "screenshot", "console_messages", "network_requests", "wait_for"}
+        acting = {"click", "type", "key", "form_input", "drag", "file_upload", "navigate", "tab_open", "tab_close", "reload",
+                  "inject_css", "resize_window"}
+        for name, t in tools.items():
+            a = t["annotations"]
+            self.assertEqual(set(a) - {"readOnlyHint", "destructiveHint", "openWorldHint", "idempotentHint", "title"}, set(), name)
+            self.assertIs(a["readOnlyHint"], name in read_only, name)
+            if name in acting:
+                self.assertIs(a["destructiveHint"], True, name)
+                self.assertIs(a["openWorldHint"], True, name)
+            if name in read_only:
+                self.assertIs(a["destructiveHint"], False, name)
+        self.assertEqual(set(tools), set(zbcore.TOOLS) - {"upload_chunk"})
+
+    def test_tools_that_can_ask_wait_for_the_answer(self):
+        """Any tool that can open an Allow window gets the confirm timeout on top of the normal one."""
+        for name in zbcore.TOOLS:
+            if name in ("tabs_list", "upload_chunk", "tab_close", "tab_switch"):  # these never ask
+                continue
+            self.assertGreaterEqual(zbcore.timeout_for(name), zbcore.LIMITS["confirmTimeoutSeconds"], name)
+
     def test_errors(self):
         b = FakeBridge()
         self.assertEqual(mcp.handle(rpc("resources/list"), b)["error"]["code"], -32601)

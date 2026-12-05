@@ -89,3 +89,30 @@ test("ZB-14: the upload prompt shows each file's folder, not just its name", asy
   const old = await open({ ...upload, files: [{ name: "a.txt", bytes: 3 }] });
   assert.match(old.el("body").children.find((c) => c.tagName === "ul").children[0].textContent, /^\(unknown folder\)\/a\.txt/);
 });
+
+const texts = (w) => w.el("body").children.map((c) => (c.tagName === "ul" ? c.children.map((li) => li.textContent).join("|") : c.textContent));
+
+test("finding 1: opening a site shows the whole URL, query included, and why it asks", async () => {
+  const url = "https://attacker.example/collect?d=secret-text#more";
+  const w = await open({ kind: "site", url, origin: "https://attacker.example", local: false, newSite: true, crossing: false,
+    longQuery: true, from: ["https://mail.example"], more: 2 });
+  const t = texts(w);
+  assert.strictEqual(t[0], url);
+  assert.ok(t.some((x) => /hasn't used this site/.test(x)));
+  assert.ok(t.some((x) => /extra text after the \? or #/.test(x)));
+  assert.ok(t.includes("https://mail.example|and 2 more"));
+  assert.strictEqual(w.el("allow").textContent, "Open");
+  w.timers.forEach((f) => f());
+  w.click("allow", { detail: 0 });  // keys still never say yes
+  assert.deepStrictEqual(w.answers, []);
+});
+
+test("finding 1: the send question names the site and the sites Claude read", async () => {
+  const w = await open({ kind: "send", tool: "type", origin: "https://news.example", from: ["https://github.com"], more: 0 });
+  assert.strictEqual(w.el("title").textContent, "Let Claude enter data on this site?");
+  const t = texts(w);
+  assert.strictEqual(t[0], "https://news.example");
+  assert.ok(t.includes("https://github.com"));
+  const c = await open({ kind: "send", tool: "click", origin: "https://news.example", from: ["https://github.com"], more: 0 });
+  assert.strictEqual(c.el("title").textContent, "Let Claude click on this site?");
+});

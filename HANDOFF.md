@@ -1,0 +1,73 @@
+# Handoff: security assessment fixes (2026-12)
+
+Branch `security/assessment-2026-12`, based on 1.5.4 (`4c0d55e`). One commit per finding. Nothing is pushed,
+tagged, released or version-bumped: `manifest.json` stays at 1.5.4 and `CHANGELOG.md` has an unreleased
+`## [1.5.5]` section, so merging this branch alone does not trigger `release.yml`.
+
+Run everything from the repo root:
+
+```bash
+python3 -m unittest discover -s tests
+(cd tests/js && node --test)
+```
+
+## 1. Cross-site data movement without confirmation (Medium)
+
+**Changed**
+- `extension/background.js`
+  - New `sites` state (`seen`, `approved`, `read`, `sends`), cleared when Claude is turned off.
+  - `checkDestination()` replaces the plain crossing check in `tab_open` and `navigate`. It opens one Allow
+    window (`kind: "site"`, showing the whole URL) when any of these hold:
+    - the origin is new to Claude this session (not read, acted on or handed over by your click);
+    - the move crosses between public and local (ZB-8);
+    - in go-anywhere mode, the query plus fragment is longer than 200 characters (asks every time);
+    - the URL has a query or fragment and Claude has read other sites, which haven't been allowed to send
+      here (data could ride in the URL).
+  - `checkSend()` is the send gate. Before `type`, `form_input`, `key` or `click`, if Claude has read any
+    other origin that isn't yet allowed to send to this one, it asks (`kind: "send"`, once per
+    (source, target) pair). After the answer it re-checks that the tab is still on the same origin.
+- Two deliberate departures from the assessment's wording, both stricter:
+  - Every `key` and every `click` is gated, not only Enter and submit buttons, because `key` can type
+    characters and a script-handled button can send data as well as a submit button.
+  - The gate fires once Claude has read any other origin, not only after two.
+  - Each pair asks only once, so the extra prompts are few.
+- `extension/logic.js`: `ZB_LONG_QUERY`, `zbUrlExtraLength`, `zbSendKey`, `zbSendSources`.
+- `extension/pages/confirm.js`: rendering for `site` and `send`. Same window, trusted pointer click only, 1 s
+  delay, 60 s timeout.
+- `schema/tools.json` (+ regenerated `extension/schema.js`):
+  - `x-annotations` on every public tool;
+  - `x-confirm` on every tool that can open an Allow window (everything that reaches a page, plus `reload`),
+    so the host and MCP server wait for the answer;
+  - descriptions say when tools ask.
+  - This also fixes an existing bug: a crossing question during `click`, `read_page` and similar tools
+    could outlast the host's 15 s timeout.
+- `common/zbcore.py`: `timeout_for` adds the confirm time to `screenshot` too.
+- `server/zenbridge_mcp.py`: `tool_definitions()` emits `annotations`.
+- `README.md` (settings table: Go anywhere lets any page Claude reads try to send data anywhere; Using it;
+  Security notes), `docs/amo-listing.md`, `CHANGELOG.md`.
+
+**Tests**
+- `tests/js/background.test.js`, "finding 1:" tests:
+  - a go-anywhere `tab_open` or `navigate` to a new origin asks with the full URL, and is refused when denied;
+  - an allowed origin isn't asked again, and handed-over origins never ask;
+  - a long query is refused unless allowed, and asks every time;
+  - reading tab A, then `type`, `form_input`, `key` or `click` in tab B asks, nothing reaches B when denied,
+    and each pair asks once;
+  - a URL with a query after reading another site asks;
+  - a tab that moves while the window is open gets nothing.
+- `tests/js/confirm.test.js`: the site window shows the whole URL and its reasons; the send window names the
+  sites.
+- `tests/js/logic.test.js`: the helpers.
+- `tests/test_mcp.py`:
+  - `test_tools_list_annotations`: `tools/list` has annotations for every tool;
+  - `test_tools_that_can_ask_wait_for_the_answer`.
+- `tests/test_log.py`: confirm timeouts.
+
+**Left**
+- Annotations are hints. Claude Code may or may not prompt on them; the Allow windows are the real control.
+
+**Verify by hand**
+1. Turn on Go anywhere, turn Claude on, and hand Claude two sites.
+2. Ask Claude to read one site, then type into a search box on the other. A "Let Claude enter data on this
+   site?" window lists the first site.
+3. Ask Claude to open `https://example.org/?q=test`. A "Let Claude open this page?" window shows the whole URL.

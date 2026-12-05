@@ -2,6 +2,22 @@
 
 Each version here is a tagged release on GitHub with a signed `.xpi`.
 
+## [1.5.5] - Unreleased
+
+Fixes from the December 2026 security assessment.
+
+- **Moving data between sites asks you first.** The first time Claude opens a
+  site it hasn't used since you turned it on, zenbridge shows the whole address
+  (query included) and waits for Allow. After Claude has read one site, the
+  first time it types, fills a form, presses keys or clicks on another site
+  asks too (once per pair of sites). In go-anywhere mode an address with more
+  than 200 characters after the `?` or `#` always asks.
+- **Tools carry MCP annotations** saying which only read and which act on the
+  web, so Claude Code can treat them differently.
+- **Fixed:** a question about moving between public sites and local addresses
+  during `click`, `read_page` and other page tools could outlast the companion
+  app's 15-second wait. Every tool that can ask now waits for your answer.
+
 ## [1.5.4] - 2026-11-29
 
 - **Typing works in Google Docs.** Docs takes typing in a hidden frame, which

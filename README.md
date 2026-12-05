@@ -136,8 +136,12 @@ Requirements:
 - **zenbridge asks you** in a small window of its own before every file upload
   (it shows each file with its folder, and the site receiving them), and before
   Claude moves between public websites and local addresses like localhost or your
-  home network. Web pages can't see or click that window, only a mouse click on
-  Allow says yes, and no answer within 60 seconds counts as no.
+  home network. It also asks the first time Claude opens a site it hasn't used
+  since you turned it on (showing the whole address), and the first time Claude
+  types, fills, presses keys or clicks on one site after reading another, since
+  that could carry what it read across. Web pages can't see or click that
+  window, only a mouse click on Allow says yes, and no answer within 60 seconds
+  counts as no.
 - **Too many actions pause Claude:** more than 600 tool calls in 10 minutes
   pauses it (the badge shows **II**) until you click the toolbar button.
 
@@ -148,7 +152,7 @@ link on the Turn Claude on page):
 
 | Setting | Default | |
 |---|---|---|
-| Go anywhere | off | Let Claude visit any site in its tabs. When off, it stays on the sites you hand it. |
+| Go anywhere | off | Let Claude visit any site in its tabs. When off, it stays on the sites you hand it. **With it on, any page Claude reads can try to get it to send data to any site**, for example in a link's address. zenbridge asks before Claude opens a site it hasn't used, before an address with more than 200 characters after the `?` or `#`, and before Claude carries data from one site into another, but read those windows before you click Allow. |
 | Stay on across restarts | off | Keep Claude on when the browser restarts. Either way it turns itself off 8 hours after you turned it on, or with Alt+Shift+K. |
 | Let Claude use tabs it opens | on | Tabs Claude opens are handed to it automatically, on allowed sites only. |
 | Show activity | on | Glow, cursor and highlight while Claude works. |
@@ -195,7 +199,8 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
 - Page text, titles and screenshots are wrapped in "untrusted content" markers,
   but prompt injection from web pages is still a real risk. Don't hand Claude
   tabs it doesn't need, especially logged-in ones.
-- Uploads and moves between public websites and local addresses wait for your
+- Uploads, moves between public websites and local addresses, sites Claude
+  hasn't used yet, and moving data from one site to another wait for your
   click in a zenbridge window, which neither web pages nor the MCP server can
   answer. The "Claude is working" overlay lives in the browser's top layer and
   is checked inside each action, right before and right after it, so a page

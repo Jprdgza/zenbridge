@@ -248,7 +248,7 @@ const ZB_SCHEMA = {
      ]
     }
    },
-   "description": "Click an element by ref (from read_tree/find), CSS selector, or viewport CSS-pixel coordinates (x, y). Give exactly one of ref, selector or x+y. button: left (default), right (context menu event) or middle; clickCount 2 = double-click, 3 = triple-click; modifiers hold keys like ctrl or shift. Events are synthetic (isTrusted=false).",
+   "description": "Click an element by ref (from read_tree/find), CSS selector, or viewport CSS-pixel coordinates (x, y). Give exactly one of ref, selector or x+y. button: left (default), right (context menu event) or middle; clickCount 2 = double-click, 3 = triple-click; modifiers hold keys like ctrl or shift. Events are synthetic (isTrusted=false). After Claude has read other sites this session, the first such action on a site waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -266,7 +266,13 @@ const ZB_SCHEMA = {
      "text"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "console_messages": {
    "args": {
@@ -354,7 +360,13 @@ const ZB_SCHEMA = {
      "note"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "x-confirm": true
   },
   "drag": {
    "args": {
@@ -479,7 +491,13 @@ const ZB_SCHEMA = {
      "html5"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "file_upload": {
    "args": {
@@ -573,6 +591,11 @@ const ZB_SCHEMA = {
      "origin"
     ],
     "type": "object"
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
    },
    "x-confirm": true,
    "x-mcpArgs": {
@@ -715,7 +738,13 @@ const ZB_SCHEMA = {
      "more"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "x-confirm": true
   },
   "form_input": {
    "args": {
@@ -773,7 +802,7 @@ const ZB_SCHEMA = {
      }
     ]
    },
-   "description": "Set a form control directly (ref or selector): value for selects (option value or text), text inputs, textareas, dates, ranges and numbers; checked for checkboxes and radio buttons. Fires input and change events. Refuses password, one-time-code and card fields.",
+   "description": "Set a form control directly (ref or selector): value for selects (option value or text), text inputs, textareas, dates, ranges and numbers; checked for checkboxes and radio buttons. Fires input and change events. Refuses password, one-time-code and card fields. After Claude has read other sites this session, the first such action on a site waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -802,7 +831,13 @@ const ZB_SCHEMA = {
      "applied"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "hover": {
    "args": {
@@ -873,7 +908,13 @@ const ZB_SCHEMA = {
      "text"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "inject_css": {
    "args": {
@@ -932,7 +973,13 @@ const ZB_SCHEMA = {
      "active"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "key": {
    "args": {
@@ -982,7 +1029,7 @@ const ZB_SCHEMA = {
      "optional": true
     }
    },
-   "description": "Press keys in the focused element (or ref/selector, focused first). Space-separated presses, each optionally with modifiers: \"Enter\", \"Tab\", \"shift+Tab\", \"cmd+a Backspace\", \"ArrowDown ArrowDown Enter\". repeat runs the whole sequence again. Common default actions (Enter submits, Tab moves focus, Backspace deletes, select-all, undo, arrows and Page keys scroll) are emulated; refuses typing characters into password, one-time-code and card fields.",
+   "description": "Press keys in the focused element (or ref/selector, focused first). Space-separated presses, each optionally with modifiers: \"Enter\", \"Tab\", \"shift+Tab\", \"cmd+a Backspace\", \"ArrowDown ArrowDown Enter\". repeat runs the whole sequence again. Common default actions (Enter submits, Tab moves focus, Backspace deletes, select-all, undo, arrows and Page keys scroll) are emulated; refuses typing characters into password, one-time-code and card fields. After Claude has read other sites this session, the first such action on a site waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1002,7 +1049,13 @@ const ZB_SCHEMA = {
      "pressed"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "navigate": {
    "args": {
@@ -1043,7 +1096,7 @@ const ZB_SCHEMA = {
      ]
     }
    },
-   "description": "Navigate an armed tab to an http/https URL in that tab's scope (any site in go-anywhere mode), or go back/forward in its history (history: \"back\" | \"forward\"). Moving between public sites and local addresses (localhost) waits for the user to click Allow in a zenbridge window (up to 60 s); REFUSED means they said no.",
+   "description": "Navigate an armed tab to an http/https URL in that tab's scope (any site in go-anywhere mode), or go back/forward in its history (history: \"back\" | \"forward\"). Opening a site Claude hasn't used this session, a URL whose query or fragment could carry what Claude read on another site, or (go-anywhere) a query plus fragment over 200 characters, and moving between public sites and local addresses, wait for the user to click Allow in a zenbridge window (up to 60 s); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1062,6 +1115,11 @@ const ZB_SCHEMA = {
      "url"
     ],
     "type": "object"
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
    },
    "x-confirm": true
   },
@@ -1149,7 +1207,13 @@ const ZB_SCHEMA = {
      "requests"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "x-confirm": true
   },
   "read_page": {
    "args": {
@@ -1221,7 +1285,13 @@ const ZB_SCHEMA = {
      "links"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "x-confirm": true
   },
   "read_tree": {
    "args": {
@@ -1295,7 +1365,13 @@ const ZB_SCHEMA = {
      "nodes"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "x-confirm": true
   },
   "reload": {
    "args": {
@@ -1333,7 +1409,13 @@ const ZB_SCHEMA = {
      "reloaded"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "resize_window": {
    "args": {
@@ -1382,7 +1464,13 @@ const ZB_SCHEMA = {
      "height"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "screenshot": {
    "args": {
@@ -1544,7 +1632,13 @@ const ZB_SCHEMA = {
      "truncated"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "x-confirm": true
   },
   "scroll": {
    "args": {
@@ -1633,7 +1727,13 @@ const ZB_SCHEMA = {
      "scrollY"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "tab_close": {
    "args": {
@@ -1664,6 +1764,11 @@ const ZB_SCHEMA = {
      "tabId"
     ],
     "type": "object"
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
    }
   },
   "tab_open": {
@@ -1682,7 +1787,7 @@ const ZB_SCHEMA = {
     ],
     "type": "object"
    },
-   "description": "Open a new tab on any http/https site (go-anywhere mode; otherwise localhost or a site already armed). It is armed automatically when a Claude session is active or the user has armed a tab; check the 'armed' field. Moving between public sites and local addresses (localhost) waits for the user to click Allow in a zenbridge window (up to 60 s); REFUSED means they said no.",
+   "description": "Open a new tab on any http/https site (go-anywhere mode; otherwise localhost or a site already armed). It is armed automatically when a Claude session is active or the user has armed a tab; check the 'armed' field. Opening a site Claude hasn't used this session, a URL whose query or fragment could carry what Claude read on another site, or (go-anywhere) a query plus fragment over 200 characters, and moving between public sites and local addresses, wait for the user to click Allow in a zenbridge window (up to 60 s); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1705,6 +1810,11 @@ const ZB_SCHEMA = {
      "note"
     ],
     "type": "object"
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
    },
    "x-confirm": true
   },
@@ -1737,6 +1847,11 @@ const ZB_SCHEMA = {
      "tabId"
     ],
     "type": "object"
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false
    }
   },
   "tabs_list": {
@@ -1794,6 +1909,11 @@ const ZB_SCHEMA = {
      "session"
     ],
     "type": "object"
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": true
    }
   },
   "type": {
@@ -1853,7 +1973,7 @@ const ZB_SCHEMA = {
      "optional": true
     }
    },
-   "description": "Type text into an element (ref or CSS selector) or the focused element, optionally clearing it first and pressing one key after. Refuses password, one-time-code and card fields. For key combinations use the key tool.",
+   "description": "Type text into an element (ref or CSS selector) or the focused element, optionally clearing it first and pressing one key after. Refuses password, one-time-code and card fields. For key combinations use the key tool. After Claude has read other sites this session, the first such action on a site waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1882,7 +2002,13 @@ const ZB_SCHEMA = {
      "method"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": true,
+    "openWorldHint": true,
+    "readOnlyHint": false
+   },
+   "x-confirm": true
   },
   "upload_chunk": {
    "args": {
@@ -2018,7 +2144,13 @@ const ZB_SCHEMA = {
      "waited"
     ],
     "type": "object"
-   }
+   },
+   "x-annotations": {
+    "destructiveHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": true
+   },
+   "x-confirm": true
   }
  },
  "version": 1

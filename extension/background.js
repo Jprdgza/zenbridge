@@ -24,6 +24,11 @@ let hostStatus = "connecting";  // "connected" | "missing" (companion app not in
 // ZB-8: the kinds of site Claude has seen since Claude was last fully off ("local" = allowlist or loopback,
 // "public" = the rest), whether you armed a local tab by hand, and the origins you allowed it to cross into.
 const crossing = { touched: new Set(), handArmedLocal: false, approved: new Set() };
+// Finding 1: what Claude has seen this session, so moving data between sites is your call. seen = origins it read
+// or acted on (or you handed it), approved = origins you allowed it to open, read = origins whose content reached
+// Claude, sends = "from to" pairs you allowed it to carry data across. Cleared when Claude is turned off.
+const sites = { seen: new Set(), approved: new Set(), read: new Set(), sends: new Set() };
+const remember = (set, x) => { if (set.size > 2000) set.clear(); set.add(x); };
 // ZB-14 / R-041: a runaway or injected loop can't fire thousands of actions. More than actionCap tool calls in
 // actionCapWindowSeconds pauses Claude (every call answers PAUSED, and the companion app logs it) until you
 // click the zenbridge button. Turning Claude off clears it.
@@ -130,6 +135,7 @@ function releaseIfIdle() {
   crossing.touched.clear();
   crossing.approved.clear();
   crossing.handArmedLocal = false;
+  for (const set of Object.values(sites)) set.clear();
   browser.permissions.getAll().then((p) => {
     if (armed.size === 0 && !session && p.origins.length) return browser.permissions.remove({ origins: p.origins });
   }).catch(ignore);
@@ -252,6 +258,7 @@ browser.browserAction.onClicked.addListener((tab, info) => {
   browser.permissions.request({ origins: [...new Set([zbHostPattern(origin), ...extra, "<all_urls>"])] }).then((granted) => {
     if (!granted) return;
     if (isLocal(origin)) crossing.handArmedLocal = true;
+    remember(sites.approved, origin);  // you handed it this site
     if (decision === "arm") { armed.set(tab.id, zbNewScope(origin, ZB_CONFIG)); setGrouped(tab.id, true); }
     else if (armed.has(tab.id)) armed.get(tab.id).add(origin);
     setBadge(tab.id, tab.url);
@@ -382,6 +389,50 @@ async function checkCrossing(origin, tabUrl) {
   return local ? "local" : "public";
 }
 
+// Finding 1: before tab_open or navigate takes Claude to `url`, ask you (one window) if any of these hold:
+// the site is new to Claude this session, it crosses between public and local (ZB-8), in go-anywhere mode the
+// query and fragment are longer than ZB_LONG_QUERY characters, or the URL carries a query or fragment to a site
+// other than ones Claude read (data could ride in it). The window shows the whole URL. Returns the zone.
+async function checkDestination(url, tabUrl) {
+  const origin = zbOriginOf(url);
+  const local = (await resolveZone(origin)) === "local";
+  const cross = zbCrossingNeedsOk(origin, local, crossing);
+  const newSite = !sites.seen.has(origin) && !sites.approved.has(origin);
+  const extra = zbUrlExtraLength(url);
+  const longQuery = ZB_CONFIG.goAnywhere && extra > ZB_LONG_QUERY;
+  const from = extra > 0 ? zbSendSources(sites.read, origin, sites.sends) : [];
+  if (!cross && !newSite && !longQuery && !from.length) return local ? "local" : "public";
+  const ok = await askUser({ kind: "site", url, origin, local, newSite, crossing: cross, longQuery,
+    seenPublic: crossing.touched.has("public"), seenLocal: crossing.touched.has("local"), from: from.slice(0, 20), more: Math.max(0, from.length - 20) });
+  if (!ok) {
+    const why = [newSite && "it is a site Claude hasn't used this session", cross && "it moves between public sites and local addresses",
+      longQuery && `its query is longer than ${ZB_LONG_QUERY} characters`, from.length && "the URL could carry what Claude read on another site"].filter(Boolean);
+    throw new ZbError("REFUSED", `the user did not allow Claude to open ${origin} (asked because ${why.join("; ")}; `
+      + "no answer within 60 s counts as no)", tabUrl);
+  }
+  if (cross) crossing.approved.add(zbCrossingKey(origin, local));
+  remember(sites.approved, origin);
+  for (const f of from) remember(sites.sends, zbSendKey(f, origin));
+  return local ? "local" : "public";
+}
+
+// Finding 1: typing, filling, pressing keys or clicking in a page after reading other sites could carry what
+// Claude read into this one. Ask once per (read site, this site) pair. Returns the tab as it is after the answer.
+async function checkSend(ctx, tool) {
+  const from = zbSendSources(sites.read, ctx.origin, sites.sends);
+  if (!from.length) return ctx;
+  const ok = await askUser({ kind: "send", tool, origin: ctx.origin, from: from.slice(0, 20), more: Math.max(0, from.length - 20) });
+  if (!ok) {
+    throw new ZbError("REFUSED", `the user did not allow Claude to ${tool === "click" ? "click" : "enter data"} on ${ctx.origin} after `
+      + "reading other sites: zenbridge asks before Claude could carry what it read on one site into another "
+      + "(no answer within 60 s counts as no)", ctx.url);
+  }
+  for (const f of from) remember(sites.sends, zbSendKey(f, ctx.origin));
+  const now = await resolveArmedTab(ctx.tab.id);  // the tab may have moved on while you decided
+  if (now.origin !== ctx.origin) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was done", now.url);
+  return now;
+}
+
 // ------------------------------------------------------------- choke point
 async function resolveArmedTab(tabId) {
   const scope = armed.get(tabId);
@@ -487,7 +538,7 @@ const TOOLS = {
       throw new ZbError("OUT_OF_SCOPE", ZB_CONFIG.goAnywhere ? "this site cannot be opened (add-on store)"
         : "tab_open is limited to origins already in an armed tab's scope, plus local addresses while Claude is on");
     }
-    const zone = await checkCrossing(origin);
+    const zone = await checkDestination(a.url);
     const tab = await browser.tabs.create({ url: a.url, active: true });
     crossing.touched.add(zone);
     // tabs.create resolves while the tab is still about:blank; wait (up to 5 s) for the page, so the next
@@ -524,7 +575,7 @@ const TOOLS = {
       return { tabId: ctx.tab.id, url };
     }
     if (!zbInScope(ctx.scope, zbOriginOf(a.url))) throw new ZbError("OUT_OF_SCOPE", "target origin is not in this tab's scope", ctx.url);
-    await checkCrossing(zbOriginOf(a.url), ctx.url);
+    await checkDestination(a.url, ctx.url);
     await browser.tabs.update(ctx.tab.id, { url: a.url });
     await settled(ctx.tab.id, before);
     return { tabId: ctx.tab.id, url: a.url };
@@ -726,6 +777,9 @@ const CUES = { click: "click", hover: "hover", drag: "hover", type: "type", key:
 
 // Tools that neither read nor act on the page they are given (navigate checks its target instead).
 const NO_CROSSING = ["tab_switch", "tab_close", "navigate"];
+// Finding 1: tools whose result carries page content to Claude, and tools that could carry it into a page.
+const READS = ["read_page", "read_tree", "find", "screenshot", "console_messages", "network_requests", "click", "hover", "drag"];
+const SENDS = ["type", "form_input", "key", "click"];
 
 // validate -> resolve tab -> check armed -> check scope -> public/local crossing -> cue -> perform -> validate result -> return
 async function handleRequest(msg) {
@@ -760,6 +814,8 @@ async function handleRequest(msg) {
     if (ctx && !NO_CROSSING.includes(msg.tool)) {  // ZB-8: reading or acting on a page in the other kind of site
       crossing.touched.add(await checkCrossing(ctx.origin, ctx.url));
     }
+    if (ctx && SENDS.includes(msg.tool)) ctx = await checkSend(ctx, msg.tool);
+    if (ctx) remember(sites.seen, ctx.origin);
     const kind = ctx && CUES[msg.tool];
     if (kind) {
       const a = msg.tool === "drag" ? msg.args.from : msg.args;
@@ -768,6 +824,7 @@ async function handleRequest(msg) {
     const result = await TOOLS[msg.tool](msg.args, ctx);
     const rerr = zbValidateResult(ZB_SCHEMA, msg.tool, result);
     if (rerr) return fail("INTERNAL", `unexpected result (${rerr})`, ctx && ctx.url);
+    if (ctx && READS.includes(msg.tool)) remember(sites.read, ctx.origin);
     const out = { v: 1, id, ok: true, result };
     if (ctx) out.tabUrl = String(ctx.url).slice(0, 2048);
     return out;

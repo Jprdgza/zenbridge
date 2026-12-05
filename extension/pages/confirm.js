@@ -1,6 +1,7 @@
 "use strict";
-// The window zenbridge opens to ask you before an upload, or before Claude moves between public sites and
-// local addresses (ZB-7, ZB-8). Only a real (trusted) pointer click here answers yes: Enter or Space on a
+// The window zenbridge opens to ask you before an upload, before Claude moves between public sites and
+// local addresses (ZB-7, ZB-8), opens a site it hasn't used, or could carry data from one site into another
+// (finding 1). Only a real (trusted) pointer click here answers yes: Enter or Space on a
 // focused Allow doesn't (ZB-14), and focus starts on "Don't allow". Allow wakes up after a second, so a click
 // or key press meant for another window can't say yes by accident. Closing the window says no.
 const id = location.hash.slice(1);
@@ -17,6 +18,25 @@ function line(text, cls) {
   $("body").appendChild(p);
 }
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`);
+
+// The sites Claude read that the new action could carry data from.
+function sources(d, intro) {
+  const from = Array.isArray(d.from) ? d.from.filter((x) => typeof x === "string") : [];
+  if (!from.length) return;
+  line(intro);
+  const list = document.createElement("ul");
+  for (const f of from) {
+    const li = document.createElement("li");
+    li.textContent = f;
+    list.appendChild(li);
+  }
+  if (d.more > 0) {
+    const li = document.createElement("li");
+    li.textContent = `and ${d.more} more`;
+    list.appendChild(li);
+  }
+  $("body").appendChild(list);
+}
 
 function render(d) {
   if (!d) {
@@ -39,6 +59,23 @@ function render(d) {
     $("body").appendChild(list);
     line("Claude chose these files. If you didn't ask for this upload, the page may be trying to get them.");
     $("allow").textContent = "Upload";
+  } else if (d.kind === "site") {
+    // Finding 1: the whole address, query included, so you can see what would be sent in it.
+    $("title").textContent = d.local ? "Let Claude open a local address?" : "Let Claude open this page?";
+    line(String(d.url || d.origin), "site");
+    if (d.newSite) line("Claude hasn't used this site since it was turned on.");
+    if (d.crossing) {
+      line(d.local ? "This is a local address: it reaches services on your computer or network."
+        : "Claude has worked on local addresses since it was turned on, and this is a public site.");
+    }
+    if (d.longQuery) line("The address carries a lot of extra text after the ? or #. That is a common way to send data to a site.");
+    sources(d, "The text in this address could include what Claude read on:");
+    $("allow").textContent = "Open";
+  } else if (d.kind === "send") {
+    $("title").textContent = d.tool === "click" ? "Let Claude click on this site?" : "Let Claude enter data on this site?";
+    line(String(d.origin), "site");
+    sources(d, "Claude has read these other sites since it was turned on. What it types or submits here could include what it read there:");
+    $("allow").textContent = "Allow";
   } else {
     $("title").textContent = d.local ? "Let Claude open a local address?" : "Let Claude go to a public site?";
     line(d.origin, "site");

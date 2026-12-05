@@ -325,3 +325,16 @@ test("ZB-14: zbRateCap", () => {
   assert.strictEqual(L.zbRateCap(t, 1101, 3, 100).over, false, "the oldest fell out of the window");
   assert.deepStrictEqual(L.zbRateCap([5000], 1000, 3, 100).times, [1000], "times from the future (clock change) are dropped");
 });
+
+test("finding 1: zbUrlExtraLength counts query plus fragment; zbSendSources skips the target and allowed pairs", () => {
+  assert.strictEqual(L.zbUrlExtraLength("https://a.example/p"), 0);
+  assert.strictEqual(L.zbUrlExtraLength("https://a.example/p?abc#de"), 5);
+  assert.strictEqual(L.zbUrlExtraLength("https://a.example/?"), 0);
+  assert.strictEqual(L.zbUrlExtraLength("not a url"), 0);
+  assert.strictEqual(L.ZB_LONG_QUERY, 200);
+  const read = new Set(["https://a.example", "https://b.example", "https://c.example"]);
+  assert.deepStrictEqual(L.zbSendSources(read, "https://a.example", new Set()), ["https://b.example", "https://c.example"]);
+  assert.deepStrictEqual(L.zbSendSources(read, "https://a.example", new Set([L.zbSendKey("https://b.example", "https://a.example")])),
+    ["https://c.example"]);
+  assert.deepStrictEqual(L.zbSendSources(new Set(), "https://a.example", new Set()), []);
+});

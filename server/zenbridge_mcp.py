@@ -55,7 +55,10 @@ UPLOAD_SECRET_NAME = re.compile(
 
 
 def tool_definitions():
-    return [{"name": name, "description": f"{t['description']} {WARNING}", "inputSchema": _strip_ext(t.get("x-mcpArgs", t["args"]))}
+    """MCP tool list. annotations (finding 1) tell the client which tools only read and which act on the open web,
+    so it can ask the user before the ones that change things."""
+    return [{"name": name, "description": f"{t['description']} {WARNING}", "inputSchema": _strip_ext(t.get("x-mcpArgs", t["args"])),
+             "annotations": dict(t["x-annotations"])}
             for name, t in PUBLIC_TOOLS.items()]
 
 

@@ -227,6 +227,23 @@ function zbRateCap(times, now, cap, windowMs) {
   return { times: kept, over: kept.length > cap };
 }
 
+// Finding 1 (2026-12): how many characters of a URL ride in its query and fragment. Data copied from one site
+// to another fits there, so in go-anywhere mode a long one waits for your Allow. 0 for anything unparsable.
+const ZB_LONG_QUERY = 200;
+function zbUrlExtraLength(url) {
+  let u;
+  try { u = new URL(url); } catch (e) { return 0; }
+  return u.search.replace(/^\?/, "").length + u.hash.replace(/^#/, "").length;
+}
+
+// The sites Claude has read this session that have not yet been allowed to send to `target` (one entry per
+// "source target" pair in `allowed`). Claude can carry what it read on one site into another by typing,
+// clicking or opening a URL there, so the first time per pair is your call.
+const zbSendKey = (from, to) => `${from} ${to}`;
+function zbSendSources(read, target, allowed) {
+  return [...read].filter((s) => s !== target && !allowed.has(zbSendKey(s, target)));
+}
+
 // "1.5.1" < "1.5.2". Missing or non-numeric parts count as 0.
 function zbVersionLess(a, b) {
   const parts = (v) => String(v || "").split(".").map((x) => parseInt(x, 10) || 0);
@@ -268,5 +285,6 @@ function zbRedactUrl(url) {
 if (typeof module !== "undefined") {
   module.exports = { zbOriginOf, zbArmable, zbEntryMatches, zbInScope, zbHostPattern, zbGlobMatch,
     zbArmDecision, zbBadge, zbIsSensitiveField, zbOpenAllowed, zbNewScope, zbCssProblem, zbSanitizeSettings, zbRedactUrl, zbSecretValue,
-    zbIsLocal, zbIsLocalAddress, zbCrossingKey, zbCrossingNeedsOk, zbSettingsDiff, zbVersionLess, zbRateCap };
+    zbIsLocal, zbIsLocalAddress, zbCrossingKey, zbCrossingNeedsOk, zbSettingsDiff, zbVersionLess, zbRateCap,
+    ZB_LONG_QUERY, zbUrlExtraLength, zbSendKey, zbSendSources };
 }
