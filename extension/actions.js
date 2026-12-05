@@ -83,7 +83,8 @@ function zbClick(a, expectedOrigin, guard) {
     }
     // Short label only (aria-label, else innerText): never form values, not a page-text reader.
     const text = String(el.getAttribute("aria-label") || el.innerText || "").replace(/\s+/g, " ").trim();
-    return { ok: true, tag: String(el.tagName).toLowerCase().slice(0, 40), text: text.slice(0, 80) };
+    const safeTag = (t) => { const x = String(t || "").toLowerCase(); return /^[a-z][a-z0-9]{0,15}$/.test(x) ? x : "custom-element"; };  // finding 5
+    return { ok: true, tag: safeTag(el.localName || el.tagName), text: text.slice(0, 80) };
   })();
   return guard ? G.after(res) : res;
 }
@@ -184,12 +185,13 @@ function zbType(a, expectedOrigin, guard) {
     const doc = (el && el.ownerDocument) || document, win = doc.defaultView || globalThis;
     if (!el || el === doc.body || el === doc.documentElement) return { ok: false, code: "INVALID", message: "no target: give a selector or focus an element first" };
     const tag = String(el.tagName).toLowerCase();
+    const safeTag = (t) => { const x = String(t || "").toLowerCase(); return /^[a-z][a-z0-9]{0,15}$/.test(x) ? x : "custom-element"; };  // finding 5: what Claude is told
     if (el.getAttribute && zbSensitiveRule(tag, el.type, el.getAttribute("autocomplete"), zbFieldLabel(el))) {
       return { ok: false, code: "REFUSED", message: "refusing to type into a password, one-time-code, card, PIN, account number, recovery code, key, secret or token field" };
     }
     const isField = tag === "input" || tag === "textarea";
     if (!isField && !el.isContentEditable) {
-      const why = a.ref === undefined && a.selector === undefined ? `the focused element (${tag.slice(0, 20)}) is not editable: click into the text first, or give a ref from find/read_tree` : "target is not editable";
+      const why = a.ref === undefined && a.selector === undefined ? `the focused element (${safeTag(tag)}) is not editable: click into the text first, or give a ref from find/read_tree` : "target is not editable";
       return { ok: false, code: "INVALID", message: why };
     }
     const proto = tag === "input" ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
@@ -230,7 +232,7 @@ function zbType(a, expectedOrigin, guard) {
       if (go && a.key === "Enter" && tag === "input" && el.form) el.form.requestSubmit();
       el.dispatchEvent(new KeyboardEvent("keyup", opts));
     }
-    return { ok: true, tag: tag.slice(0, 40), typed: a.text.length, method };
+    return { ok: true, tag: safeTag(tag), typed: a.text.length, method };
   })();
   return guard ? G.after(res) : res;
 }
@@ -371,7 +373,9 @@ function zbShow(a, expectedOrigin) {
           const e = 24;
           for (const [px, py] of [[w / 2, h / 2], [w / 2, e], [e, e], [w - e, e], [e, h - e], [w - e, h - e]]) {
             const hit = document.elementFromPoint(px, py);
-            if (hit !== o.host) { why = `a ${hit ? String(hit.tagName).toLowerCase().slice(0, 20) : "nothing"} element is on top of it at ${Math.round(px)},${Math.round(py)}`; break; }
+            // Finding 5: a page names its own custom elements; only a plain tag name reaches Claude.
+            const safeTag = (t) => { const x = String(t || "").toLowerCase(); return /^[a-z][a-z0-9]{0,15}$/.test(x) ? x : "custom-element"; };
+            if (hit !== o.host) { why = `a ${hit ? safeTag(hit.localName || hit.tagName) : "nothing"} element is on top of it at ${Math.round(px)},${Math.round(py)}`; break; }
           }
         } finally { o.glow.style.setProperty("pointer-events", "none"); }
       }
@@ -526,7 +530,9 @@ function zbPage(a, expectedOrigin, guard) {
   };
   const byRef = (r) => { const w = reg.map.get(r), e = w && w.deref(); return e && e.isConnected ? e : null; };
   const clean = (v, n = 200) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
-  const tagOf = (el) => String(el.localName || el.tagName || "").toLowerCase().slice(0, 40);
+  // Finding 5: tag names go back to Claude, and a page names its own custom elements: anything but a plain
+  // tag name becomes "custom-element".
+  const tagOf = (el) => { const x = String(el.localName || el.tagName || "").toLowerCase(); return /^[a-z][a-z0-9]{0,15}$/.test(x) ? x : "custom-element"; };
   const label = (el) => clean(el.getAttribute && el.getAttribute("aria-label") || el.innerText || "", 200);
   const inView = (r) => r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
   const resolve = (t, scroll = true) => {

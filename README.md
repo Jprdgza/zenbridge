@@ -204,8 +204,10 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
 - Every message is validated against `schema/tools.json`, in Python in the
   companion app and server and in JS in the extension. Settings are re-checked
   every time they're read.
-- Page text, titles and screenshots are wrapped in "untrusted content" markers,
-  but prompt injection from web pages is still a real risk. Don't hand Claude
+- Every tool result and error message is wrapped in "untrusted content"
+  markers with a fresh random tag, and element tag names a page made up
+  (custom elements) come back only as `custom-element`. Prompt injection from
+  web pages is still a real risk. Don't hand Claude
   tabs it doesn't need, especially logged-in ones.
 - Uploads, moves between public websites and local addresses, sites Claude
   hasn't used yet, and moving data from one site to another wait for your

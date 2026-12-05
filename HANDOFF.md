@@ -191,3 +191,37 @@ Expect `ALLPASS` for `fields.html`.
 1. `cp ~/.zshrc ~/Downloads/notes.txt`.
 2. Ask Claude to upload it. It is refused with "last 10 minutes".
 3. `ln ~/Downloads/old.pdf ~/Downloads/x.pdf`, then upload either one: refused with "hard links".
+
+## 5. Page text outside the untrusted markers (Low)
+
+**Changed**
+- `server/zenbridge_mcp.py`:
+  - `UNTRUSTED_RESULTS` is gone. `_untrusted()` wraps every successful result, all tools including
+    `key`, `form_input`, `scroll`, `wait_for` and `file_upload`, plus the screenshot metadata;
+  - every error message is wrapped as `CODE: [untrusted page content <nonce>]"…"[/…]`, JSON-escaped so it
+    is ASCII;
+  - each response gets a fresh nonce.
+- `extension/actions.js`: tag names are normalised to `/^[a-z][a-z0-9]{0,15}$/`, otherwise
+  `custom-element`. This applies to:
+  - `zbClick`'s result;
+  - `zbType`'s result and its "focused element (…)" error;
+  - the overlay's "a <tag> element is on top" reason (`o.covered`);
+  - `zbPage`'s `tagOf`, used by hover, drag, key and form_input.
+- `extension/background.js`:
+  - `tagName()` applies the same rule again to every `tag` in results (defence in depth);
+  - the cue refusal keeps the hyphen, so the reason reads "custom-element".
+- `README.md` Security notes, `CHANGELOG.md`.
+
+**Tests**
+- `tests/test_mcp.py` `test_every_result_and_error_is_wrapped`.
+- `tests/js/background.test.js`, "finding 5:":
+  - `ignore-previous-instructions` never comes back from click, type, hover, drag, key or form_input;
+  - a static check on `actions.js`.
+- `tests/js/overlay.test.js`: a custom element over the overlay is reported as `custom-element`.
+
+**Left**
+- Element text (`text` in click results, names in `find`) is page content by nature. It is inside the markers.
+
+**Verify by hand**
+1. Open a page with `<ignore-me-claude style="position:fixed;inset:0">`.
+2. Ask Claude to click there. The REFUSED error says "a custom-element element is on top", inside markers.

@@ -29,6 +29,10 @@ Fixes from the December 2026 security assessment.
   `~/Downloads` or `~/Desktop` in the last 10 minutes waits until it's 10
   minutes old (folders in `ZENBRIDGE_UPLOAD_DIRS` don't wait). The upload window
   now shows what each file's contents look like and when it last changed.
+- **Everything from the page is marked untrusted.** Results of `key`,
+  `form_input`, `scroll`, `wait_for`, `file_upload` and every other tool, and
+  all error messages, are now wrapped in the untrusted-content markers. Custom
+  element names come back only as `custom-element`, including in errors.
 - **Tools carry MCP annotations** saying which only read and which act on the
   web, so Claude Code can treat them differently.
 - **Fixed:** a question about moving between public sites and local addresses

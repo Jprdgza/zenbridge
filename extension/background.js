@@ -483,7 +483,7 @@ async function cue(ctx, arg, pause) {
   if (!ZB_CONFIG.showActivity) return;
   const r = await inject(ctx, zbShow, arg, 1500);
   if (!arg.hide && r.visible !== true) {
-    const why = String(r.why || "").replace(/[^a-z0-9 ,]/gi, "").slice(0, 80);
+    const why = String(r.why || "").replace(/[^a-z0-9 ,-]/gi, "").slice(0, 80);
     throw new ZbError("REFUSED", `this page hides or covers zenbridge's activity overlay${why ? ` (${why})` : ""}, so Claude won't act on it`, ctx.url);
   }
   if (!arg.hide) ctx.guard = true;  // from now on the action checks the overlay itself, in its own task
@@ -496,6 +496,8 @@ const int = (v) => Math.max(0, Math.round(num(v)));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, num(v)));
 const str = (v, n) => String(v == null ? "" : v).slice(0, n);
 const REF = /^ref_[0-9]{1,7}$/;
+// Finding 5: element tags in results are plain tag names; a page's custom element name could carry text to Claude.
+const tagName = (t) => { const x = String(t || "").toLowerCase(); return /^[a-z][a-z0-9]{0,15}$/.test(x) ? x : "custom-element"; };
 const UPLOAD_HOLD = 15000000;  // base64 characters held at once (10 MB of files)
 // tabs.update/goBack/goForward resolve before the new page commits, so the next call would still see
 // the old page. Wait (up to 5 s) until the URL changes, or a same-URL load starts and finishes.
@@ -643,7 +645,7 @@ const TOOLS = {
   },
   async click(a, ctx) {
     const r = await inject(ctx, zbClick, withoutTab(a));
-    return { tag: String(r.tag).slice(0, 40), text: String(r.text).slice(0, 200) };
+    return { tag: tagName(r.tag), text: String(r.text).slice(0, 200) };
   },
   async type(a, ctx) {
     const info = await inject(ctx, zbFieldInfo, { selector: a.selector, ref: a.ref });
@@ -651,7 +653,7 @@ const TOOLS = {
       throw new ZbError("REFUSED", "refusing to type into a password, one-time-code, card, PIN, account number, recovery code, key, secret or token field", ctx.url);
     }
     const r = await inject(ctx, zbType, withoutTab(a));
-    return { tag: String(r.tag).slice(0, 40), typed: Math.min(int(r.typed), 10000),
+    return { tag: tagName(r.tag), typed: Math.min(int(r.typed), 10000),
       method: ["insertText", "beforeinput", "setter", "none"].includes(r.method) ? r.method : "none" };
   },
   async inject_css(a, ctx) {
@@ -687,20 +689,20 @@ const TOOLS = {
   },
   async hover(a, ctx) {
     const r = await inject(ctx, zbPage, { op: "hover", ...withoutTab(a) });
-    return { tag: str(r.tag, 40), text: str(r.text, 200) };
+    return { tag: tagName(r.tag), text: str(r.text, 200) };
   },
   async drag(a, ctx) {
     const r = await inject(ctx, zbPage, { op: "drag", from: a.from, to: a.to });
     await quietCue(ctx, { kind: "hover", ...a.to });
-    return { tag: str(r.tag, 40), text: str(r.text, 200), html5: !!r.html5 };
+    return { tag: tagName(r.tag), text: str(r.text, 200), html5: !!r.html5 };
   },
   async key(a, ctx) {
     const r = await inject(ctx, zbPage, { op: "key", ...withoutTab(a) });
-    return { tag: str(r.tag, 40), pressed: Math.min(int(r.pressed), 100000) };
+    return { tag: tagName(r.tag), pressed: Math.min(int(r.pressed), 100000) };
   },
   async form_input(a, ctx) {
     const r = await inject(ctx, zbPage, { op: "form", ...withoutTab(a) });
-    return { tag: str(r.tag, 40), kind: ["select", "checkbox", "radio", "text", "editable"].includes(r.kind) ? r.kind : "text",
+    return { tag: tagName(r.tag), kind: ["select", "checkbox", "radio", "text", "editable"].includes(r.kind) ? r.kind : "text",
       applied: !!r.applied };
   },
   async wait_for(a, ctx) {
