@@ -33,6 +33,12 @@ Fixes from the December 2026 security assessment.
   `form_input`, `scroll`, `wait_for`, `file_upload` and every other tool, and
   all error messages, are now wrapped in the untrusted-content markers. Custom
   element names come back only as `custom-element`, including in errors.
+- **History, reloads and redirects respect the public/local line.** After
+  Claude has been on both public sites and local addresses, `navigate` back or
+  forward asks first, and wherever it lands is checked. `reload` checks each
+  tab like any other tool. In Claude's tabs, a page load that would cross the
+  line without your OK (a redirect, a link it clicked) is cancelled before the
+  request is sent.
 - **Tools carry MCP annotations** saying which only read and which act on the
   web, so Claude Code can treat them differently.
 - **Fixed:** a question about moving between public sites and local addresses

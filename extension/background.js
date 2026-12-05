@@ -67,6 +67,14 @@ async function resolveZone(origin) {
   if (dnsSeen.get(host).local) markLocal(origin);
   return zoneOf(origin);
 }
+// The zone without waiting for DNS: by name or literal, or the last DNS answer if there is one (finding 6).
+function zoneByCache(origin) {
+  if (isLocal(origin)) return "local";
+  let host;
+  try { host = new URL(origin).hostname; } catch (e) { return "public"; }
+  const hit = dnsSeen.get(host);
+  return hit && hit.local ? "local" : "public";
+}
 function markLocal(origin) {
   if (!origin || localByAddress.has(origin)) return;
   if (localByAddress.size > 1000) localByAddress.clear();
@@ -288,11 +296,18 @@ function onNetwork(d, error) {
 }
 if (browser.webRequest) {
   const all = { urls: ["<all_urls>"] };
-  browser.webRequest.onBeforeRequest.addListener((d) => {  // a new site in the tab starts a fresh log
-    if (d.type !== "main_frame" || !armed.has(d.tabId)) return;
-    const doc = zbOriginOf(d.url), rec = net.get(d.tabId);
+  browser.webRequest.onBeforeRequest.addListener((d) => {
+    if (d.type !== "main_frame" || !armed.has(d.tabId)) return {};
+    const doc = zbOriginOf(d.url);
+    // Finding 6: a page load in one of Claude's tabs that would take it across the public/local line you haven't
+    // allowed (a link it clicked, a redirect, history, a reload) is cancelled before the request is sent. The
+    // zone comes from the name, an IP literal, or a cached DNS answer; tab_open and navigate ask first, so their
+    // loads are already allowed. Disarm the tab to browse there yourself.
+    if (doc && zbCrossingNeedsOk(doc, zoneByCache(doc) === "local", crossing)) return { cancel: true };
+    const rec = net.get(d.tabId);  // a new site in the tab starts a fresh log
     if (!rec || rec.doc !== doc) net.set(d.tabId, { doc, list: [] });
-  }, { ...all, types: ["main_frame"] });
+    return {};
+  }, { ...all, types: ["main_frame"] }, ["blocking"]);
   browser.webRequest.onCompleted.addListener((d) => onNetwork(d), all);
   browser.webRequest.onErrorOccurred.addListener((d) => onNetwork(d, d.error), all);
   // ZB-12: the address each request in an armed tab actually connected to. A local one for a site that looks
@@ -580,8 +595,26 @@ const TOOLS = {
   async navigate(a, ctx) {
     const before = ctx.tab.url;
     if (a.history) {
+      // Finding 6: history can land anywhere in the tab's past. Once Claude has been on both public sites and
+      // local addresses, going back or forward is your call first; wherever it lands is checked again after.
+      if (crossing.touched.has("public") && crossing.touched.has("local") && !crossing.approved.has(`history ${ctx.tab.id}`)) {
+        const ok = await askUser({ kind: "history", origin: ctx.origin, direction: a.history });
+        if (!ok) {
+          throw new ZbError("REFUSED", `the user did not allow Claude to go ${a.history} in this tab: Claude has worked on both `
+            + "public sites and local addresses, so history could cross between them (no answer within 60 s counts as no)", ctx.url);
+        }
+        crossing.approved.add(`history ${ctx.tab.id}`);
+      }
       await (a.history === "back" ? browser.tabs.goBack(ctx.tab.id) : browser.tabs.goForward(ctx.tab.id));
       const tab = await settled(ctx.tab.id, before);
+      const landed = zbOriginOf(tab.url);
+      if (landed && landed !== ctx.origin && zbInScope(ctx.scope, landed)) {
+        try { crossing.touched.add(await checkCrossing(landed, tab.url)); } catch (e) {
+          // Not allowed: step back to where it was, and say so.
+          await (a.history === "back" ? browser.tabs.goForward(ctx.tab.id) : browser.tabs.goBack(ctx.tab.id)).catch(ignore);
+          throw e;
+        }
+      }
       // Report where history landed, but never the URL of a page outside this tab's scope.
       const url = zbInScope(ctx.scope, zbOriginOf(tab.url)) ? zbRedactUrl(tab.url) : "(a page outside this tab's scope)";
       return { tabId: ctx.tab.id, url };
@@ -593,14 +626,23 @@ const TOOLS = {
     return { tabId: ctx.tab.id, url: zbRedactUrl(a.url) };
   },
   async reload(a) {
-    const reloaded = [];
+    const todo = [];
     for (const [tabId, scope] of [...armed]) {
       let tab;
       try { tab = await browser.tabs.get(tabId); } catch (e) { disarm(tabId); continue; }
       if (!zbInScope(scope, zbOriginOf(tab.url)) || !zbGlobMatch(a.urlPattern, tab.url)) continue;
-      await browser.tabs.reload(tabId, { bypassCache: !!a.bypassCache });
-      reloaded.push(tabId);
+      todo.push(tab);
     }
+    // Finding 6: reloading a page is acting on it. Each tab's site is checked like any other tool call (a local
+    // tab after public work asks first); if you say no to any, nothing is reloaded.
+    const zones = [];
+    for (const tab of todo) zones.push(await checkCrossing(zbOriginOf(tab.url), tab.url));
+    const reloaded = [];
+    for (const tab of todo) {
+      await browser.tabs.reload(tab.id, { bypassCache: !!a.bypassCache });
+      reloaded.push(tab.id);
+    }
+    for (const z of zones) crossing.touched.add(z);
     return { reloaded };
   },
   async screenshot(a, ctx) {

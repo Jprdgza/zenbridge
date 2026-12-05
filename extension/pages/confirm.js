@@ -76,6 +76,12 @@ function render(d) {
     if (d.longQuery) line("The address carries a lot of extra text after the ? or #. That is a common way to send data to a site.");
     sources(d, "The text in this address could include what Claude read on:");
     $("allow").textContent = "Open";
+  } else if (d.kind === "history") {
+    // Finding 6: Claude has been on both public sites and local addresses, and history could cross between them.
+    $("title").textContent = d.direction === "forward" ? "Let Claude go forward in this tab?" : "Let Claude go back in this tab?";
+    line(String(d.origin), "site");
+    line("Claude has worked on both public sites and local addresses since it was turned on, and this tab's history could take it from one to the other. If it lands across that line, zenbridge asks again.");
+    $("allow").textContent = "Allow";
   } else if (d.kind === "send") {
     $("title").textContent = d.tool === "click" ? "Let Claude click on this site?" : "Let Claude enter data on this site?";
     line(String(d.origin), "site");

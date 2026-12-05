@@ -225,3 +225,38 @@ Expect `ALLPASS` for `fields.html`.
 **Verify by hand**
 1. Open a page with `<ignore-me-claude style="position:fixed;inset:0">`.
 2. Ask Claude to click there. The REFUSED error says "a custom-element element is on top", inside markers.
+
+## 6. History, reload, redirects reach local addresses without asking (Low)
+
+**Changed** (`extension/background.js`)
+- `navigate` with `history`:
+  - once `crossing.touched` has both zones, asks first (`kind: "history"`), approved once per tab per
+    session;
+  - after landing, if the origin changed, runs `checkCrossing` on the landed origin. If that is refused, it
+    steps the other way through history and returns REFUSED.
+- `reload` runs `checkCrossing` for every matching tab before reloading any. One "no" means nothing is
+  reloaded.
+- The `onBeforeRequest` listener for `main_frame` in armed tabs is now blocking. It cancels the request when
+  `zbCrossingNeedsOk(origin, zone, crossing)` holds. The zone is taken from the name or IP literal
+  (`isLocal`) or from a cached DNS answer (`zoneByCache`). This catches redirects, link clicks and
+  history/reload loads before anything is sent.
+- `tab_open` and `navigate` approve before loading, so their loads pass. The `onHeadersReceived` rebinding
+  check stays for names whose DNS isn't cached yet.
+- `extension/pages/confirm.js` renders `history`.
+- `README.md`, `extension/manifest.README.md` and `docs/amo-listing.md` document the extra use of
+  `webRequestBlocking`. `CHANGELOG.md`.
+
+**Tests** (`tests/js/background.test.js`, "finding 6:")
+- history back into a local page after public work asks; denying steps back;
+- with both zones touched, history asks first and nothing moves on no;
+- reloading a local tab after public work asks, and a no reloads nothing;
+- main-frame loads to 192.168.x, localhost, `.local`, `[::1]`, 10.x and a cached-local DNS name are
+  cancelled; public→public and unarmed tabs are not; once allowed, the load goes through.
+
+**Left**
+- Pages restored from the back/forward cache fire no network request. The after-landing check covers those.
+- A user browsing by hand in an armed tab is subject to the same block. README says to take the tab back first.
+
+**Verify by hand**
+1. Hand Claude a public tab and have it read the page.
+2. In that tab's console run `location = "http://192.168.1.1/"`. The load is cancelled (network error page).

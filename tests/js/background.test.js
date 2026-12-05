@@ -1274,3 +1274,67 @@ test("finding 5: the injected functions normalise tags themselves, in results an
   assert.ok(/the focused element \(\$\{safeTag\(tag\)\}\)/.test(src));
   assert.strictEqual((src.match(/\/\^\[a-z\]\[a-z0-9\]\{0,15\}\$\/\.test\(x\) \? x : "custom-element"/g) || []).length, 4);
 });
+
+// ------------------------------------------------------------ finding 6: history, reload and redirects
+test("finding 6: history back into a local page after public work asks, and denying steps back", async () => {
+  const c = load({ page: readable, confirm: "deny" });
+  await c.click(1);  // you hand Claude localhost:3000 (its allowlist scope covers other local ports)
+  c.tabs[1].backTo = "http://localhost:8080/admin";
+  c.tabs[1].forwardTo = "http://localhost:3000/app";
+  await c.click(3);
+  assert.ok((await c.call("read_page", { tabId: 3 })).ok, "public first");
+  const r = await c.call("navigate", { tabId: 1, history: "back" });
+  assert.strictEqual(r.error && r.error.code, "REFUSED");
+  assert.strictEqual(c.asked.at(-1).kind, "cross");
+  assert.strictEqual(c.asked.at(-1).origin, "http://localhost:8080");
+  assert.ok(c.calls.some((x) => x[0] === "goForward" && x[1] === 1), "stepped back to where it was");
+  assert.strictEqual(c.tabs[1].url, "http://localhost:3000/app");
+});
+
+test("finding 6: once Claude has been in both zones, going back or forward asks first", async () => {
+  const b = load({ page: readable, confirm: ["allow", "deny"] });
+  await b.click(1);
+  await b.click(3);
+  assert.ok((await b.call("read_page", { tabId: 1 })).ok);   // local (hand-armed: no question)
+  assert.ok((await b.call("read_page", { tabId: 3 })).ok);   // public: asked, allowed
+  b.tabs[3].backTo = "https://github.com/prev";
+  const r = await b.call("navigate", { tabId: 3, history: "back" });
+  assert.strictEqual(r.error && r.error.code, "REFUSED");
+  assert.deepStrictEqual(b.asked.at(-1), { kind: "history", origin: "https://github.com", direction: "back" });
+  assert.ok(!b.calls.some((x) => x[0] === "goBack"), "history untouched");
+});
+
+test("finding 6: reloading a local tab after public work asks; no means nothing is reloaded", async () => {
+  // Public work first: Claude reads github, then you also hand it a local tab.
+  const fresh = load({ page: readable, confirm: "deny" });
+  await fresh.click(3);
+  await fresh.click(1);
+  assert.ok((await fresh.call("read_page", { tabId: 3 })).ok);
+  const r = await fresh.call("reload", { urlPattern: "*" });
+  assert.strictEqual(r.error && r.error.code, "REFUSED");
+  assert.strictEqual(fresh.asked.at(-1).origin, "http://localhost:3000");
+  assert.ok(!fresh.calls.some((x) => x[0] === "reload"), "not even the public tab");
+  const ok = load({ page: readable, confirm: "allow" });
+  await ok.click(3);
+  await ok.click(1);
+  await ok.call("read_page", { tabId: 3 });
+  assert.deepStrictEqual((await ok.call("reload", { urlPattern: "*" })).result.reloaded.sort(), [1, 3]);
+});
+
+test("finding 6: a main-frame load or redirect into the other zone is cancelled before it is sent", async () => {
+  const b = load({ page: readable, goAnywhere: true, confirm: "allow" });
+  await startSession(b);
+  await b.click(3);
+  assert.ok((await b.call("read_page", { tabId: 3 })).ok);
+  const req = (url) => plain(b.on.beforeRequest({ tabId: 3, type: "main_frame", url }));
+  for (const url of ["http://192.168.1.1/admin", "http://localhost:8080/", "http://printer.local/", "http://[::1]/", "http://10.0.0.5/"]) {
+    assert.deepStrictEqual(req(url), { cancel: true }, url);
+  }
+  assert.deepStrictEqual(req("https://example.org/"), {}, "public to public is fine");
+  vm.runInContext(`dnsSeen.set("intranet.example", { t: Date.now(), local: true })`, b.ctx);
+  assert.deepStrictEqual(req("https://intranet.example/"), { cancel: true }, "a cached local DNS answer counts");
+  assert.deepStrictEqual(plain(b.on.beforeRequest({ tabId: 2, type: "main_frame", url: "http://192.168.1.1/" })), {}, "unarmed tabs are not touched");
+  // Once you allow the local site, its loads go through.
+  assert.ok((await b.call("navigate", { tabId: 3, url: "http://192.168.1.1/admin" })).ok);
+  assert.deepStrictEqual(req("http://192.168.1.1/admin"), {});
+});

@@ -220,6 +220,11 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
   link-local ranges, IPv4-mapped IPv6, `.local`/`.internal`/`.lan` names, names
   whose DNS answer is local, and sites served from a local address (DNS
   rebinding) all count as local.
+- The public/local check also covers going back and forward, reloads, links
+  Claude clicks and redirects: in Claude's tabs, a page load across that line
+  that you haven't allowed is cancelled before it is sent. If you browse in a
+  tab you handed to Claude and a page won't load, take the tab back (click the
+  toolbar button) first.
 - **Any program running as you can use zenbridge while Claude is on.** The
   socket only checks that the caller is your user, so while Claude is on (or a
   tab is handed over), any process running as you can connect and drive
