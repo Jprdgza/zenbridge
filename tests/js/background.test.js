@@ -1338,3 +1338,13 @@ test("finding 6: a main-frame load or redirect into the other zone is cancelled 
   assert.ok((await b.call("navigate", { tabId: 3, url: "http://192.168.1.1/admin" })).ok);
   assert.deepStrictEqual(req("http://192.168.1.1/admin"), {});
 });
+
+// ------------------------------------------------------------ finding 8
+test("finding 8: tab_switch makes the tab active but never focuses or raises its window", async () => {
+  const b = load();
+  await b.click(1);
+  assert.ok((await b.call("tab_switch", { tabId: 1 })).ok);
+  assert.ok(b.calls.some((c) => c[0] === "update" && c[1] === 1 && c[2].active === true));
+  assert.ok(!b.calls.some((c) => c[0] === "windows.update" && "focused" in c[2]), "no windows.update({focused})");
+  assert.ok(!/focused:\s*true/.test(fs.readFileSync(path.join(EXT, "background.js"), "utf8")));
+});

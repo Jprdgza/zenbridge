@@ -1,6 +1,6 @@
 """install.sh / uninstall.sh in a throwaway HOME, with a fake `claude` command (ZB-9).
 
-The scripts run from a copy of the repo, since install.sh may pin Python in host/launcher.sh."""
+The scripts run from a copy of the repo, since install.sh writes host/launcher.local.sh into it."""
 import json
 import os
 import shutil
@@ -84,6 +84,46 @@ class InstallTest(unittest.TestCase):
         self.assertIn("removed: zenbridge from Claude desktop chats", out)
         self.assertIn("mcp remove --scope local zenbridge", self.claude_log())
         self.assertNotIn("zenbridge", self.desktop())
+
+    # ------------------------------------------------------------ finding 8
+    def manifests(self):
+        base = os.path.join(self.home, "Library", "Application Support")
+        return [os.path.join(base, d, "NativeMessagingHosts", "zenbridge.json") for d in ("Mozilla", "Zen")]
+
+    def test_generated_launcher_and_json_manifest(self):
+        with open(os.path.join(self.root, "host", "launcher.sh"), "rb") as f:
+            template = f.read()
+        self.run_script("install.sh")
+        with open(os.path.join(self.root, "host", "launcher.sh"), "rb") as f:
+            self.assertEqual(f.read(), template, "the tracked launcher is never edited")
+        local = os.path.join(os.path.realpath(self.root), "host", "launcher.local.sh")
+        self.assertTrue(os.access(local, os.X_OK))
+        with open(local) as f:
+            self.assertIn(f"exec {sys.executable} -I ", f.read())
+        for m in self.manifests():
+            with open(m) as f:
+                data = json.load(f)
+            self.assertEqual(data["path"], local)
+            self.assertEqual(data["allowed_extensions"], ["zenbridge@jprdgza.github.io"])
+        p = subprocess.run([local, "--version"], capture_output=True, text=True, timeout=10, env=self.env)
+        self.assertNotIn("not found", p.stderr)
+        out = self.run_script("uninstall.sh")
+        self.assertIn("removed " + os.path.join(os.path.realpath(self.root), "host", "launcher.local.sh"), out)
+        self.assertFalse(os.path.exists(local))
+
+    def test_unsafe_python_or_root_paths_refused(self):
+        for bad in ['/usr/bin/python3"; touch /tmp/zbpwn; "', "/usr/bin/$(id)", "/usr/bin/py`id`", "/usr/bin/py\nthon"]:
+            env = {**self.env, "PYTHON": bad}
+            p = subprocess.run(["/bin/sh", os.path.join(self.root, "install.sh")], env=env, cwd=self.home, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 1, bad)
+            self.assertIn("PYTHON contains characters", p.stderr, bad)
+        odd = os.path.join(self.home, "zen'bridge")
+        shutil.copytree(self.root, odd)
+        p = subprocess.run(["/bin/sh", os.path.join(odd, "install.sh")], env=self.env, cwd=self.home, capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("ROOT contains characters", p.stderr)
+        for m in self.manifests():
+            self.assertFalse(os.path.exists(m), "nothing written")
 
     def test_unknown_flag_refused(self):
         p = subprocess.run(["/bin/sh", os.path.join(self.root, "install.sh"), "--everywhere"], env=self.env, capture_output=True, text=True)

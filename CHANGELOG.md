@@ -1,6 +1,8 @@
 # Changelog
 
-Each version here is a tagged release on GitHub with a signed `.xpi`.
+Each version here is a tagged release on GitHub. Its `.xpi` is signed by
+addons.mozilla.org when the release job has AMO keys; otherwise the release
+carries an unsigned build, which is signed by uploading it to addons.mozilla.org.
 
 ## [1.5.5] - Unreleased
 
@@ -42,6 +44,13 @@ Fixes from the December 2026 security assessment.
 - **Build tools updated.** web-ext is now 10.9.0 (pinned exactly), which
   clears the critical and high advisories in 8.10.0's dependencies. CI runs
   `npm audit --audit-level=high` on them before every release.
+- **Smaller fixes:** `tab_switch` no longer brings the browser window to the
+  front. 6to4 addresses (`2002::/16`) count by the IPv4 inside them, and
+  `64:ff9b:1::/48` counts as local. `install.sh` checks the Python and folder
+  paths, writes the native manifest with a JSON library, and puts the Python
+  path in a new untracked `host/launcher.local.sh` instead of editing
+  `host/launcher.sh`. The release workflow passes step outputs through
+  environment variables.
 - **Tools carry MCP annotations** saying which only read and which act on the
   web, so Claude Code can treat them differently.
 - **Fixed:** a question about moving between public sites and local addresses

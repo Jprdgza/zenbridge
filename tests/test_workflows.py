@@ -83,6 +83,39 @@ class Workflows(unittest.TestCase):
         want = json.loads(read(os.path.join(ROOT, "package.json")))["devDependencies"]["web-ext"]
         self.assertGreaterEqual(tuple(int(x) for x in want.split(".")), (10, 9, 0))
 
+    def run_blocks(self, text):
+        """The script of every `run:` step (one line, or the indented block after `run: |`)."""
+        lines, out, i = text.splitlines(), [], 0
+        while i < len(lines):
+            m = re.match(r"^(\s*)(?:- )?run:\s*(.*)$", lines[i])
+            i += 1
+            if not m:
+                continue
+            if m.group(2) not in ("|", ">", "|-", ">-"):
+                out.append(m.group(2))
+                continue
+            block, base = [], len(m.group(1))
+            while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > base):
+                block.append(lines[i])
+                i += 1
+            out.append("\n".join(block))
+        return out
+
+    def test_no_expressions_pasted_into_scripts(self):
+        """Finding 8: ${{ steps.* }} (and other outputs) go through env:, so a value can't become shell code."""
+        for f in self.files():
+            blocks = self.run_blocks(read(f))
+            self.assertTrue(blocks, f)
+            for b in blocks:
+                self.assertNotIn("${{ steps.", b, os.path.basename(f))
+                self.assertNotIn("${{ needs.", b, os.path.basename(f))
+                self.assertNotIn("${{ github.event", b, os.path.basename(f))
+
+    def test_run_block_parser_sees_pasted_expressions(self):
+        bad = 'steps:\n  - name: x\n    run: |\n      echo "${{ steps.a.outputs.b }}"\n  - run: echo ok\n'
+        self.assertIn("${{ steps.", self.run_blocks(bad)[0])
+        self.assertEqual(self.run_blocks(bad)[1], "echo ok")
+
     def test_release_keeps_its_guards(self):
         text = read(os.path.join(WF, "release.yml"))
         self.assertIn('tags: ["v*"]', text)

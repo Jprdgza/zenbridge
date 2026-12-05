@@ -75,6 +75,12 @@ else
   echo "   absent: $CLAUDE_CFG"
 fi
 
+echo "== generated launcher"
+# install.sh writes host/launcher.local.sh (untracked); host/launcher.sh is the tracked template.
+if [ -f "$ROOT/host/launcher.local.sh" ] && [ ! -L "$ROOT/host/launcher.local.sh" ]; then
+  rm -f -- "$ROOT/host/launcher.local.sh"; echo "   removed $ROOT/host/launcher.local.sh"
+else echo "   absent: $ROOT/host/launcher.local.sh"; fi
+
 echo "== socket dir and action log"
 remove_dir "$STATE"
 remove_dir "$LOGS"

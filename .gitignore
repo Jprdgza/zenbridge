@@ -6,3 +6,4 @@ web-ext-artifacts/
 .amo-upload-uuid
 .claude/
 node_modules/
+host/launcher.local.sh

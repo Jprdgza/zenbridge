@@ -552,8 +552,9 @@ const TOOLS = {
     return { tabs, session };
   },
   async tab_switch(a, ctx) {
+    // Finding 8: only the tab within its window. Raising and focusing the window would send your next key
+    // presses, meant for another app, into a page Claude controls.
     await browser.tabs.update(ctx.tab.id, { active: true });
-    await browser.windows.update(ctx.tab.windowId, { focused: true });
     return { tabId: ctx.tab.id };
   },
   async tab_open(a) {
@@ -664,7 +665,7 @@ const TOOLS = {
     let dataUrl;
     try {
       dataUrl = await withTimeout(browser.tabs.captureTab(ctx.tab.id, opts), 15000,
-        "the tab did not render in time (is the window minimized or the tab in another workspace?); try tab_switch, then screenshot again", ctx);
+        "the tab did not render in time (is the window minimized or the tab in another workspace?); try tab_switch, or ask the user to bring the window forward, then screenshot again", ctx);
     } finally { await quietCue(ctx, { kind: "glow" }); }
     await resolveArmedTab(ctx.tab.id);  // tab may have navigated out of scope during capture
     const mime = a.fullPage ? "image/jpeg" : "image/png";

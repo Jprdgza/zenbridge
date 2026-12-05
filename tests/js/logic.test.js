@@ -367,3 +367,10 @@ test("finding 1: zbUrlExtraLength counts query plus fragment; zbSendSources skip
     ["https://c.example"]);
   assert.deepStrictEqual(L.zbSendSources(new Set(), "https://a.example", new Set()), []);
 });
+
+test("finding 8: 6to4 (2002::/16) is judged by its IPv4; local-use NAT64 (64:ff9b:1::/48) is local", () => {
+  const { local, public: pub } = cases.localAddresses;
+  for (const a of local) assert.strictEqual(L.zbIsLocalAddress(a), true, a);
+  for (const a of pub) assert.strictEqual(L.zbIsLocalAddress(a), false, a);
+  assert.ok(L.zbIsLocal("http://[2002:c0a8:101::1]:8080", []));
+});

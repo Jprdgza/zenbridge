@@ -296,3 +296,85 @@ Expect `ALLPASS` for `fields.html`.
 ```bash
 npm ci --ignore-scripts && npm audit --package-lock-only --audit-level=high && npm run lint
 ```
+
+## 8. Info items
+
+**Changed**
+- `tab_switch` (`extension/background.js`): `windows.update({focused: true})` is removed. The tab only
+  becomes active within its window. The screenshot timeout hint now says to ask the user to bring the window
+  forward. README Security notes.
+- `release.yml`:
+  - "Create GitHub release" gets `FILE` and `VERSION` through `env:` and uses them quoted; nothing from
+    `${{ steps.* }}` is pasted into a script;
+  - `CHANGELOG.md` line 3 no longer claims every release is signed.
+- `install.sh`:
+  - `$PYTHON` and `$ROOT` must match `^[A-Za-z0-9/._ @+-]+$` and contain no newline. `@` and `+` are added
+    to the assessment's set because Homebrew Python paths contain them (`/opt/homebrew/opt/python@3.13/...`);
+  - the native manifest is written with Python `json.dump` (atomic, `0644`);
+  - the interpreter is pinned in a generated, untracked `host/launcher.local.sh` (shlex-quoted, atomic), and
+    the manifest points there. `host/launcher.sh` is now a template that is never edited;
+  - `uninstall.sh` removes the generated launcher; `.gitignore` lists it.
+- `zbIsLocalAddress` (`extension/logic.js`): `2002::/16` is judged by its embedded IPv4, and
+  `64:ff9b:1::/48` (local-use NAT64) is local. Cases are in `tests/js/cases.json` under a new
+  `localAddresses` key; `test_schema.py` compares only `valid`/`invalid`, so it is unaffected.
+- README: pages can detect the overlay and behave differently while Claude acts.
+
+**Tests**
+- `tests/js/background.test.js` "finding 8: tab_switch …": no `windows.update` with `focused`.
+- `tests/test_workflows.py`:
+  - `test_no_expressions_pasted_into_scripts`, with a parser self-test;
+  - also covers `${{ needs.` and `${{ github.event`.
+- `tests/test_install.py`:
+  - `test_generated_launcher_and_json_manifest`: the template is unchanged, the generated launcher runs, the
+    manifests are valid JSON pointing at it, and uninstall removes it;
+  - `test_unsafe_python_or_root_paths_refused`: quotes, `$(...)`, backticks, a newline, and a folder named
+    `zen'bridge`.
+- `tests/js/logic.test.js` "finding 8: 6to4 …".
+
+**Left / for existing installs**
+- Checkouts installed with an older `install.sh` have a modified `host/launcher.sh`. After pulling, run
+  `git checkout host/launcher.sh && ./install.sh` so the manifest points at `launcher.local.sh`.
+
+# Summary
+
+All eight findings are fixed on `security/assessment-2026-12`, one commit each (see `git log 4c0d55e..`).
+Nothing is pushed, tagged or released.
+
+Verified locally on macOS, Python 3 (Homebrew), Node 22, headless Zen:
+- Python unit tests: all pass. 6 workflow tests need `.github/workflows` and run in this repo.
+- JS tests (`tests/js`): all pass.
+- `python3 tests/browser/run_overlay.py`: `overlay.html`, `frames.html` and `fields.html` all `ALLPASS`.
+- `npm audit --package-lock-only --audit-level=high`: exit 0 (3 moderate left, see finding 7).
+- `web-ext lint --warnings-as-errors` with web-ext 10.9.0: 0 errors, 0 warnings, 0 notices.
+
+## Commands to verify
+
+```bash
+git log --oneline 4c0d55e..
+python3 -m unittest discover -s tests
+(cd tests/js && node --test)
+python3 tests/browser/run_overlay.py          # needs Zen (or pass a Firefox path)
+npm ci --ignore-scripts && npm audit --package-lock-only --audit-level=high && npm run lint
+```
+
+## Before releasing (owner's call)
+
+- Version: `extension/manifest.json` and `server/zenbridge_mcp.py` serverInfo are still `1.5.4`.
+  `CHANGELOG.md` has `## [1.5.5] - Unreleased`: set the date and bump both files when you decide to
+  release. `release.yml` requires the tag, manifest and changelog to match.
+- New behavior users will notice:
+  - more Allow windows: new sites, data between sites, history after mixed work;
+  - fresh files in `~/Downloads` wait 10 minutes.
+  - Consider calling this out in the AMO release notes.
+- The private repo (`~/Zen/zenbridge`) has not been updated. These changes still need mirroring there
+  (extension ID differs).
+
+## GitHub and AMO settings only the owner can check
+
+Please confirm in the web UI (I did not and cannot change them):
+1. **Required reviewers on the `release` environment.** Settings → Environments → `release` → Required
+   reviewers includes you. Deployment branches and tags: `v*` tags only.
+2. **`v*` tag ruleset.** Settings → Rules → Rulesets: a tag ruleset targeting `v*` that restricts
+   creation, update and deletion to you and blocks force pushes.
+3. **2FA** on the GitHub account and on the addons.mozilla.org (Mozilla) account.
+4. Optional: rotate the AMO API key if it was ever used outside the `release` environment's secrets.

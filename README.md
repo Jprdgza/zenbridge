@@ -97,8 +97,9 @@ Requirements:
    cd zenbridge && ./install.sh
    ```
 
-   This writes the native messaging manifest for Firefox and Zen and pins your
-   `python3` in `host/launcher.sh` (override with `PYTHON=/path/to/python3`).
+   This writes the native messaging manifest for Firefox and Zen and a launcher,
+   `host/launcher.local.sh` (not tracked by git), that runs your `python3`
+   (override with `PYTHON=/path/to/python3`).
    It then prints the command to register the MCP server. Run it inside each
    project that should be able to use the browser:
 
@@ -225,6 +226,12 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
   that you haven't allowed is cancelled before it is sent. If you browse in a
   tab you handed to Claude and a page won't load, take the tab back (click the
   toolbar button) first.
+- Pages can tell when zenbridge's overlay is showing, so a page can behave
+  differently while Claude acts on it than when you look at it yourself. Don't
+  rely on a page looking harmless to you.
+- `tab_switch` only changes the active tab inside its window. It never raises
+  or focuses the window, so your typing in other apps doesn't land in a page
+  Claude controls.
 - **Any program running as you can use zenbridge while Claude is on.** The
   socket only checks that the caller is your user, so while Claude is on (or a
   tab is handed over), any process running as you can connect and drive
