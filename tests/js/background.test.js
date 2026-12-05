@@ -681,7 +681,7 @@ test("console_messages: capture starts on first call and is re-hooked after each
 test("file_upload: pieces are reassembled for the page; incomplete, oversized or Claude-off uploads are refused", async () => {
   const b = load({ page: pageOps({ upload: (a) => ({ ok: true, files: a.files.length, bytes: 3, target: "input" }) }) });
   const id = "a".repeat(32), chunk = (index, data, extra = {}) => b.call("upload_chunk",
-    { uploadId: id, index, total: 2, name: "a.txt", folder: "~/Downloads", mimeType: "text/plain", data, ...extra });
+    { uploadId: id, index, total: 2, name: "a.txt", folder: "~/Downloads", mimeType: "text/plain", modified: 1764900000, detected: "text", data, ...extra });
   assert.strictEqual((await chunk(0, "QUJD")).error.code, "NOT_ARMED");  // nothing armed, no session
   await b.click(1);
   assert.strictEqual((await chunk(0, "QUJD")).result.received, 1);
@@ -689,7 +689,7 @@ test("file_upload: pieces are reassembled for the page; incomplete, oversized or
   assert.strictEqual((await chunk(1, "REVG")).result.received, 2);
   const r = await b.call("file_upload", { tabId: 1, ref: "ref_1", uploads: [id] });
   assert.deepStrictEqual(r.result, { files: 1, bytes: 3, target: "input", origin: "http://localhost:3000" });
-  assert.deepStrictEqual(b.asked.at(-1), { kind: "upload", origin: "http://localhost:3000", files: [{ name: "a.txt", folder: "~/Downloads", bytes: 6 }] });
+  assert.deepStrictEqual(b.asked.at(-1), { kind: "upload", origin: "http://localhost:3000", files: [{ name: "a.txt", folder: "~/Downloads", bytes: 6, modified: 1764900000, detected: "text" }] });
   assert.deepStrictEqual(execs(b).at(-1), { op: "upload", ref: "ref_1", files: [{ name: "a.txt", mimeType: "text/plain", data: "QUJDREVG" }] });
   assert.strictEqual((await b.call("file_upload", { tabId: 1, ref: "ref_1", uploads: [id] })).error.code, "INVALID");  // used up
   assert.strictEqual((await chunk(0, "QUJD", { name: "b.txt" })).result.received, 1);
@@ -697,7 +697,7 @@ test("file_upload: pieces are reassembled for the page; incomplete, oversized or
   const big = "A".repeat(600000);
   const codes = [];
   for (let i = 0; i < 30; i++) {
-    const r = await b.call("upload_chunk", { uploadId: "b".repeat(32), index: i, total: 40, name: "x", folder: "~/Downloads", mimeType: "a/b", data: big });
+    const r = await b.call("upload_chunk", { uploadId: "b".repeat(32), index: i, total: 40, name: "x", folder: "~/Downloads", mimeType: "a/b", modified: 1764900000, detected: "text", data: big });
     codes.push(r.ok ? "ok" : r.error.code);
   }
   assert.strictEqual(codes.indexOf("REFUSED"), 25);  // 25 pieces of 600k fill the 15M-character hold exactly
@@ -714,7 +714,7 @@ test("wait_for: polls in the page with a timeout above its own", async () => {
 // ------------------------------------------------------------ ZB-7: you allow every upload
 async function readyUpload(b, name = "id_card.png") {
   const id = "c".repeat(32);
-  await b.call("upload_chunk", { uploadId: id, index: 0, total: 1, name, folder: "~/Downloads", mimeType: "image/png", data: "QUJDRA==" });
+  await b.call("upload_chunk", { uploadId: id, index: 0, total: 1, name, folder: "~/Downloads", mimeType: "image/png", modified: 1764900000, detected: "PNG image", data: "QUJDRA==" });
   return id;
 }
 const uploadPage = () => pageOps({ upload: (a) => ({ ok: true, files: a.files.length, bytes: 4, target: "input" }) });
@@ -724,7 +724,7 @@ test("file_upload waits for your Allow in a zenbridge window; Don't allow or no 
   await yes.click(1);
   const r = await yes.call("file_upload", { tabId: 1, ref: "ref_1", uploads: [await readyUpload(yes)] });
   assert.strictEqual(r.result.origin, "http://localhost:3000");
-  assert.deepStrictEqual(yes.asked, [{ kind: "upload", origin: "http://localhost:3000", files: [{ name: "id_card.png", folder: "~/Downloads", bytes: 4 }] }]);
+  assert.deepStrictEqual(yes.asked, [{ kind: "upload", origin: "http://localhost:3000", files: [{ name: "id_card.png", folder: "~/Downloads", bytes: 4, modified: 1764900000, detected: "PNG image" }] }]);
   const ask = yes.calls.findIndex((c) => c[0] === "confirm");
   const put = yes.calls.findIndex((c) => c[0] === "exec" && c[2] === "zbPage" && c[4].op === "upload");
   assert.ok(ask >= 0 && ask < put, "asked before the file reached the page");
@@ -1069,7 +1069,7 @@ test("ZB-14: the cap counts calls inside the window only, and upload pieces don'
   vm.runInContext("callTimes = Array(600).fill(Date.now() - 601000)", b.ctx);  // 600 calls, just over 10 minutes ago
   assert.ok((await b.call("tabs_list", {})).ok);
   for (let i = 0; i < 700; i++) {
-    const r = await b.call("upload_chunk", { uploadId: "d".repeat(32), index: 0, total: 1, name: "a", folder: "~/Downloads", mimeType: "a/b", data: "QUJD" });
+    const r = await b.call("upload_chunk", { uploadId: "d".repeat(32), index: 0, total: 1, name: "a", folder: "~/Downloads", mimeType: "a/b", modified: 1764900000, detected: "text", data: "QUJD" });
     assert.ok(r.ok);
   }
   assert.strictEqual(vm.runInContext("callTimes.length", b.ctx), 1);
@@ -1090,7 +1090,7 @@ test("ZB-14: the folder goes to the prompt only, never into the page", async () 
   await b.click(1);
   const id = await readyUpload(b, "x.pdf");
   assert.ok((await b.call("file_upload", { tabId: 1, uploads: [id], selector: "input" })).ok);
-  assert.deepStrictEqual(b.asked.at(-1).files, [{ name: "x.pdf", folder: "~/Downloads", bytes: 4 }]);
+  assert.deepStrictEqual(b.asked.at(-1).files, [{ name: "x.pdf", folder: "~/Downloads", bytes: 4, modified: 1764900000, detected: "PNG image" }]);
   const sent = b.calls.filter((c) => c[0] === "exec" && c[4].op === "upload").at(-1)[4];
   assert.deepStrictEqual(Object.keys(sent.files[0]).sort(), ["data", "mimeType", "name"]);
 });

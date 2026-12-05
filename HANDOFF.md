@@ -148,3 +148,46 @@ python3 tests/browser/run_overlay.py
 ```
 
 Expect `ALLPASS` for `fields.html`.
+
+## 4. Upload restrictions defeated by staging (Low)
+
+**Changed** (`server/zenbridge_mcp.py`)
+- `read_upload`:
+  - refuses `st_nlink > 1` (checked on the opened file descriptor);
+  - refuses files whose newest of mtime, ctime and birthtime is less than 10 minutes old
+    (`UPLOAD_FRESH_SECONDS`), or in the future, unless the file is under a folder listed in
+    `ZENBRIDGE_UPLOAD_DIRS`. ctime counts, so a rename or link into `~/Downloads` resets the clock. The error
+    explains why and how to get around it;
+  - also refuses contents that are a private key (PEM, OpenSSH, PuTTY), whatever the name;
+  - returns `(name, data, meta)`.
+- `_roots()` remembers which roots came from `ZENBRIDGE_UPLOAD_DIRS`.
+- `detect_type()` names the type from the first bytes.
+- `upload_chunk` carries `modified` (Unix seconds) and `detected`. Both are required in `schema/tools.json`,
+  and the JS validator cases in `tests/test_schema.py` and `tests/js/cases.json` are updated.
+- `extension/background.js` keeps them consistent across pieces and passes them to the Allow window only.
+  The page still gets only name, MIME type and data.
+- `extension/pages/confirm.js` shows `~/Downloads/meeting-notes.txt (400 bytes, SQLite database, changed
+  …)`.
+- `README.md`: the Allow click is the real control; the new rules. `CHANGELOG.md`.
+
+**Tests**
+- `tests/test_mcp.py`:
+  - `test_hard_linked_files_refused`;
+  - `test_fresh_files_in_default_folders_wait_ten_minutes` (also checks that 10 minutes later it's fine, and
+    that future times count as new);
+  - `test_fresh_files_in_listed_folders_are_fine`;
+  - `test_private_key_contents_refused_whatever_the_name`;
+  - `test_detect_type`;
+  - `test_chunks_carry_modified_time_and_detected_type`.
+- `tests/js/confirm.test.js`: the window renders type and time.
+- `tests/js/background.test.js`: the prompt gets `modified` and `detected`, the page doesn't.
+
+**Left**
+- A file staged more than 10 minutes before the upload still passes the folder rules. The Allow window
+  (folder, type, time) is the control for that.
+- Someone running code as you could also `touch -t` a file's mtime, but not its ctime.
+
+**Verify by hand**
+1. `cp ~/.zshrc ~/Downloads/notes.txt`.
+2. Ask Claude to upload it. It is refused with "last 10 minutes".
+3. `ln ~/Downloads/old.pdf ~/Downloads/x.pdf`, then upload either one: refused with "hard links".

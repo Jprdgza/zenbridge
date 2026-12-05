@@ -39,6 +39,8 @@ async function open(details) {
   return { el, answers, timers, click, focused: () => focused, closed: () => closed, key: (k) => docOn.keydown({ key: k }) };
 }
 const upload = { kind: "upload", origin: "https://site.example", files: [{ name: "report.pdf", folder: "~/Downloads/work", bytes: 2048 }] };
+const stamped = { kind: "upload", origin: "https://site.example",
+  files: [{ name: "meeting-notes.txt", folder: "~/Downloads", bytes: 400, modified: 1764900000, detected: "SQLite database" }] };
 
 test("ZB-14: focus starts on Don't allow, and Allow can't take keyboard focus", async () => {
   const w = await open(upload);
@@ -115,4 +117,10 @@ test("finding 1: the send question names the site and the sites Claude read", as
   assert.ok(t.includes("https://github.com"));
   const c = await open({ kind: "send", tool: "click", origin: "https://news.example", from: ["https://github.com"], more: 0 });
   assert.strictEqual(c.el("title").textContent, "Let Claude click on this site?");
+});
+
+test("finding 4: the upload prompt shows what each file really is and when it last changed", async () => {
+  const w = await open(stamped);
+  const li = w.el("body").children.find((c) => c.tagName === "ul").children[0].textContent;
+  assert.match(li, /^~\/Downloads\/meeting-notes\.txt \(400 bytes, SQLite database, changed .+2025.*\)$/);
 });

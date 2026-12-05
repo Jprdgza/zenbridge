@@ -252,7 +252,15 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
   password, cookie and keychain files, and names that look like keys or
   credentials (`*.pem`, `*.key`, `*.p12`, `*.kdbx`, `*.tfstate`, `id_rsa`,
   `id_ed25519`, `*credential*`, `*secret*`, `service-account*.json`, ...) are
-  always refused.
+  always refused, as are files that contain a private key, and hard-linked
+  files. A file created, changed or moved into `~/Downloads` or `~/Desktop` in
+  the last 10 minutes waits until it's 10 minutes old (folders you list in
+  `ZENBRIDGE_UPLOAD_DIRS` don't wait), so a page can't get Claude to copy a
+  private file there and send it straight out.
+- These folder and name rules are a backstop. **Your click on Allow is the real
+  control**: the upload window shows each file's folder, size, what its contents
+  look like (PDF, text, SQLite database, ...) and when it last changed. Don't
+  allow an upload you didn't ask for.
 - Several Claude Code sessions can share the browser, but they take turns.
 
 ## Development

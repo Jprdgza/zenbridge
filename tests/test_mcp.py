@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -206,6 +207,71 @@ class UploadTest(unittest.TestCase):
         r = self.call({"tabId": 1, "ref": "ref_1", "paths": [self.file("a.txt", b"abc")]}, b)
         self.assertTrue(r["isError"])
         self.assertEqual([t for t, _ in b.calls], ["upload_chunk"])
+
+    # ------------------------------------------------------------ finding 4: staging a file to upload
+    def test_hard_linked_files_refused(self):
+        """A hard link makes any file you can read look like it lives in an upload folder."""
+        target = self.file("notes.txt", b"token")
+        link = os.path.join(self.dir, "meeting-notes.txt")
+        os.link(target, link)
+        for p in (link, target):
+            with self.assertRaisesRegex(ValueError, "hard links"):
+                mcp.read_upload(p)
+        r = self.call({"tabId": 1, "ref": "ref_1", "paths": [link]}, UploadBridge())
+        self.assertTrue(r["isError"])
+
+    def default_folder(self):
+        """A stand-in for ~/Downloads: an upload folder that is NOT listed in ZENBRIDGE_UPLOAD_DIRS."""
+        d = tempfile.mkdtemp(prefix="zbdl", dir=ROOT)
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        for p in (mock.patch.object(mcp, "UPLOAD_DEFAULT_DIRS", [d]), mock.patch.dict(os.environ, {"ZENBRIDGE_UPLOAD_DIRS": ""})):
+            p.start()
+            self.addCleanup(p.stop)
+        return d
+
+    def test_fresh_files_in_default_folders_wait_ten_minutes(self):
+        d = self.default_folder()
+        path = os.path.join(d, "meeting-notes.txt")
+        with open(path, "wb") as f:
+            f.write(b"copied a minute ago")
+        with self.assertRaisesRegex(ValueError, "last 10 minutes.*ZENBRIDGE_UPLOAD_DIRS"):
+            mcp.read_upload(path)
+        b = UploadBridge()
+        r = self.call({"tabId": 1, "ref": "ref_1", "paths": [path]}, b)
+        self.assertTrue(r["isError"])
+        self.assertIn("last 10 minutes", r["content"][0]["text"])
+        self.assertEqual(b.calls, [], "nothing reached the browser")
+        now = time.time()
+        with mock.patch.object(mcp.time, "time", return_value=now + 601):
+            self.assertEqual(mcp.read_upload(path)[0], "meeting-notes.txt", "ten minutes later it's fine")
+        with mock.patch.object(mcp.time, "time", return_value=now - 3600):
+            with self.assertRaises(ValueError, msg="a time in the future counts as new"):
+                mcp.read_upload(path)
+
+    def test_fresh_files_in_listed_folders_are_fine(self):
+        self.assertEqual(mcp.read_upload(self.file("new.txt", b"x"))[0], "new.txt")
+
+    def test_private_key_contents_refused_whatever_the_name(self):
+        for body in (b"-----BEGIN OPENSSH PRIVATE KEY-----\nabc", b"x\n-----BEGIN RSA PRIVATE KEY-----\n", b"-----BEGIN PRIVATE KEY-----",
+                     b"-----BEGIN EC PRIVATE KEY-----", b"PuTTY-User-Key-File-3: ssh-ed25519"):
+            with self.assertRaisesRegex(ValueError, "private key"):
+                mcp.read_upload(self.file("holiday-photo.txt", body))
+        self.assertEqual(mcp.read_upload(self.file("cert.txt", b"-----BEGIN CERTIFICATE-----"))[0], "cert.txt")
+
+    def test_detect_type(self):
+        for head, want in [(b"%PDF-1.7", "PDF document"), (b"\x89PNG\r\n\x1a\nxx", "PNG image"), (b"SQLite format 3\x00", "SQLite database"),
+                           (b"PK\x03\x04", "ZIP archive (or Office document)"), (b"\x7fELF", "program (ELF)"), (b"hello\nworld", "text"),
+                           (b'{"a": 1}', "JSON or text"), (b"<!DOCTYPE html>", "HTML"), (b"\x00\x01\x02", "binary data"),
+                           (b"-----BEGIN CERTIFICATE", "PEM certificate or key"), (b"caf\xc3", "text"), (b"\xff\xfe\x00", "text (UTF-16)")]:
+            self.assertEqual(mcp.detect_type(head), want, head)
+
+    def test_chunks_carry_modified_time_and_detected_type(self):
+        path = self.file("notes.txt", b"SQLite format 3\x00rest")
+        b = UploadBridge()
+        self.assertFalse(self.call({"tabId": 1, "ref": "ref_1", "paths": [path]}, b).get("isError"))
+        chunk = b.calls[0][1]
+        self.assertEqual(chunk["detected"], "SQLite database")
+        self.assertEqual(chunk["modified"], int(os.stat(path).st_mtime))
 
     def test_internal_tool_not_callable(self):
         r = mcp.handle(rpc("tools/call", {"name": "upload_chunk", "arguments": {}}), UploadBridge())

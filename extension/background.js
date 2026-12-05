@@ -743,8 +743,12 @@ const TOOLS = {
     const now = Date.now();
     for (const [id, u] of uploads) if (now - u.t > 120000) uploads.delete(id);
     let u = uploads.get(a.uploadId);
-    if (!u) uploads.set(a.uploadId, u = { parts: new Array(a.total).fill(null), total: a.total, name: a.name, folder: a.folder, mimeType: a.mimeType, got: 0, t: now });
-    if (u.total !== a.total || u.name !== a.name || u.folder !== a.folder || u.mimeType !== a.mimeType || a.index >= a.total) {
+    if (!u) {
+      uploads.set(a.uploadId, u = { parts: new Array(a.total).fill(null), total: a.total, name: a.name, folder: a.folder, mimeType: a.mimeType,
+        modified: a.modified, detected: a.detected, got: 0, t: now });
+    }
+    if (u.total !== a.total || u.name !== a.name || u.folder !== a.folder || u.mimeType !== a.mimeType || u.modified !== a.modified
+      || u.detected !== a.detected || a.index >= a.total) {
       uploads.delete(a.uploadId);
       throw new ZbError("INVALID", "inconsistent upload piece");
     }
@@ -761,11 +765,14 @@ const TOOLS = {
     for (const id of a.uploads) {
       const u = uploads.get(id);
       if (!u || u.got !== u.total) throw new ZbError("INVALID", "upload incomplete or expired; try again", ctx.url);
-      files.push({ name: u.name, folder: u.folder, mimeType: u.mimeType, data: u.parts.join("") });
+      files.push({ name: u.name, folder: u.folder, mimeType: u.mimeType, modified: u.modified, detected: u.detected, data: u.parts.join("") });
     }
     for (const id of a.uploads) uploads.delete(id);
     // ZB-7: Claude picked these files, maybe on a page's say-so. You decide whether this site gets them.
-    const sizes = files.map((f) => ({ name: f.name, folder: f.folder, bytes: Math.floor(f.data.length * 3 / 4) - (f.data.match(/=*$/)[0].length) }));
+    // Finding 4: when the file was last changed and what its first bytes say it is, so a renamed key file or a
+    // copy made a minute ago stands out.
+    const sizes = files.map((f) => ({ name: f.name, folder: f.folder, bytes: Math.floor(f.data.length * 3 / 4) - (f.data.match(/=*$/)[0].length),
+      modified: f.modified, detected: f.detected }));
     const ok = await askUser({ kind: "upload", origin: ctx.origin, files: sizes });
     if (!ok) {
       throw new ZbError("REFUSED", "the user did not allow this upload: zenbridge asks before every upload "
@@ -775,7 +782,7 @@ const TOOLS = {
     if (now.origin !== ctx.origin) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was uploaded", now.url);
     const { tabId, uploads: _ids, ...target } = a;
     await cue(now, { kind: "type", selector: target.selector, ref: target.ref, x: target.x, y: target.y }, false);  // shown again after the wait
-    const r = await inject(now, zbPage, { op: "upload", ...target, files: files.map(({ folder, ...f }) => f) }, 12000);  // the page never learns where
+    const r = await inject(now, zbPage, { op: "upload", ...target, files: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })) }, 12000);  // the page never learns where
     return { files: Math.min(int(r.files), 10), bytes: Math.min(int(r.bytes), 100000000), target: r.target === "drop" ? "drop" : "input",
       origin: str(ctx.origin, 2048) };
   },

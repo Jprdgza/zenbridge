@@ -2027,6 +2027,13 @@ const ZB_SCHEMA = {
       "pattern": "^[A-Za-z0-9+/]+={0,2}$",
       "type": "string"
      },
+     "detected": {
+      "description": "What the file's first bytes say it is, for the upload prompt only.",
+      "maxLength": 60,
+      "minLength": 1,
+      "pattern": "^[ -~]+$",
+      "type": "string"
+     },
      "folder": {
       "description": "Where the file is, for the upload prompt only (~/Downloads/sub).",
       "maxLength": 1024,
@@ -2043,6 +2050,12 @@ const ZB_SCHEMA = {
       "maxLength": 100,
       "pattern": "^[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+$",
       "type": "string"
+     },
+     "modified": {
+      "description": "The file's modification time (Unix seconds), for the upload prompt only.",
+      "maximum": 4102444800,
+      "minimum": 0,
+      "type": "integer"
      },
      "name": {
       "maxLength": 255,
@@ -2067,7 +2080,9 @@ const ZB_SCHEMA = {
      "name",
      "folder",
      "mimeType",
-     "data"
+     "data",
+     "modified",
+     "detected"
     ],
     "type": "object"
    },

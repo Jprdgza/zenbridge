@@ -49,6 +49,12 @@ UPLOAD_FORBIDDEN_DIRS = [os.path.join(HOME, "Library"), "/private", "/System", "
 UPLOAD_FORBIDDEN_NAMES = {"key4.db", "logins.json", "cookies.sqlite", "login data", "cookies"}
 UPLOAD_FORBIDDEN_SUFFIXES = (".keychain-db", ".keychain")
 # Names that look like keys, credentials or infrastructure state, matched on the resolved file name in any letter case.
+# Finding 4: a file that appeared or changed in the last 10 minutes (a fresh copy, a hard link, a rename into
+# ~/Downloads) is refused from the default folders: a page could have had Claude stage a private file there
+# under a harmless name. Folders you list in ZENBRIDGE_UPLOAD_DIRS are yours to manage and skip this wait.
+UPLOAD_FRESH_SECONDS = 600
+# Contents that are a private key, whatever the file is called.
+UPLOAD_SECRET_CONTENT = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|-----BEGIN OPENSSH PRIVATE KEY-----|PuTTY-User-Key-File-")
 UPLOAD_SECRET_NAME = re.compile(
     r"\.(pem|key|p12|pfx|jks|keystore|kdbx|ovpn|ppk|mobileprovision|tfstate|tfstate\.backup)$"
     r"|^id_(rsa|dsa|ecdsa|ed25519)|credential|secret|^service-account.*\.json$", re.I)
@@ -82,19 +88,59 @@ def _parents(real):
         d = up
 
 
-def upload_roots():
-    """Folders Claude may upload from: ~/Downloads, ~/Desktop and ZENBRIDGE_UPLOAD_DIRS (absolute paths only).
-    A root that is "/", your home folder or above it is ignored as too broad."""
+def _roots():
+    """[(dir key, listed)] for the upload folders; listed = it came from ZENBRIDGE_UPLOAD_DIRS."""
     extra = [d for d in os.environ.get("ZENBRIDGE_UPLOAD_DIRS", "").split(os.pathsep) if d.strip()]
     too_broad = {_dir_key(d) for d in [HOME] + _parents(os.path.join(os.path.realpath(HOME), "x"))} - {None}
-    roots = []
-    for d in UPLOAD_DEFAULT_DIRS + extra:
+    roots = {}
+    for d, listed in [(d, False) for d in UPLOAD_DEFAULT_DIRS] + [(d, True) for d in extra]:
         if not os.path.isabs(d):
             continue
         key = _dir_key(os.path.realpath(d))
-        if key and key not in too_broad and key not in roots:
-            roots.append(key)
-    return roots
+        if key and key not in too_broad:
+            roots[key] = roots.get(key, False) or listed
+    return list(roots.items())
+
+
+def upload_roots():
+    """Folders Claude may upload from: ~/Downloads, ~/Desktop and ZENBRIDGE_UPLOAD_DIRS (absolute paths only).
+    A root that is "/", your home folder or above it is ignored as too broad."""
+    return [k for k, _ in _roots()]
+
+
+def detect_type(head):
+    """What the first bytes of a file say it is, for the upload prompt (finding 4): a file named
+    meeting-notes.txt that is really a database or a key file shows up as one."""
+    sigs = [(b"%PDF-", "PDF document"), (b"\x89PNG\r\n\x1a\n", "PNG image"), (b"\xff\xd8\xff", "JPEG image"),
+            (b"GIF8", "GIF image"), (b"PK\x03\x04", "ZIP archive (or Office document)"), (b"\x1f\x8b", "gzip archive"),
+            (b"SQLite format 3\x00", "SQLite database"), (b"\x7fELF", "program (ELF)"), (b"\xcf\xfa\xed\xfe", "program (Mach-O)"),
+            (b"\xca\xfe\xba\xbe", "program (Mach-O)"), (b"bplist", "property list"), (b"-----BEGIN", "PEM certificate or key"),
+            (b"RIFF", "RIFF media"), (b"OggS", "Ogg media"), (b"ID3", "MP3 audio"), (b"7z\xbc\xaf\x27\x1c", "7-Zip archive"),
+            (b"Rar!", "RAR archive"), (b"#!", "script")]
+    for sig, what in sigs:
+        if head.startswith(sig):
+            return what
+    if head[4:8] == b"ftyp":
+        return "MP4/MOV media"
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return "text (UTF-16)"
+    if b"\x00" in head:
+        return "binary data"
+    try:
+        text = head.decode("utf-8")
+    except UnicodeDecodeError:
+        try:  # cut in the middle of a character at the end
+            text = head[:-3].decode("utf-8")
+        except UnicodeDecodeError:
+            return "binary data"
+    t = text.lstrip()
+    if t.startswith(("{", "[")):
+        return "JSON or text"
+    if t.lower().startswith(("<!doctype html", "<html")):
+        return "HTML"
+    if t.startswith("<?xml") or t.startswith("<svg"):
+        return "XML/SVG"
+    return "text"
 
 
 def read_upload(path):
@@ -113,9 +159,11 @@ def read_upload(path):
     forbidden |= {_dir_key(d) for d in UPLOAD_FORBIDDEN_DIRS} - {None}
     if any(k in forbidden for k in parents):
         raise ValueError("files in system and app-data folders (~/Library, /private, /System, ...) can't be uploaded")
-    if not any(k in parents for k in upload_roots()):
+    roots = _roots()
+    if not any(k in parents for k, _ in roots):
         raise ValueError("only files in ~/Downloads or ~/Desktop can be uploaded "
                          "(the user can add folders with ZENBRIDGE_UPLOAD_DIRS)")
+    listed = any(k in parents for k, is_listed in roots if is_listed)
     try:
         st = os.stat(real)
     except OSError:
@@ -128,7 +176,21 @@ def read_upload(path):
         now = os.fstat(f.fileno())
         if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):  # swapped after the checks above
             raise ValueError("file changed while it was being checked")
-        return name[:255], f.read(UPLOAD_MAX_BYTES + 1)
+        # Finding 4: a hard link makes any file you can read look like it lives in ~/Downloads.
+        if now.st_nlink > 1:
+            raise ValueError("this file has other hard links, so it may really be a file from somewhere else; "
+                             "zenbridge doesn't upload hard-linked files (the user can copy it to a new file first)")
+        newest = max(now.st_mtime, now.st_ctime, getattr(now, "st_birthtime", 0))
+        if not listed and time.time() - newest < UPLOAD_FRESH_SECONDS:  # a time in the future counts as new too
+            raise ValueError("this file was created, changed or moved into place in the last 10 minutes. zenbridge "
+                             "doesn't upload brand-new files from ~/Downloads or ~/Desktop, so a page can't get Claude to "
+                             "copy a private file there and send it straight out. Try again in 10 minutes, or the user "
+                             "can list the folder in ZENBRIDGE_UPLOAD_DIRS")
+        data = f.read(UPLOAD_MAX_BYTES + 1)
+    if UPLOAD_SECRET_CONTENT.search(data[:65536]):
+        raise ValueError("this file contains a private key, which can't be uploaded")
+    meta = {"modified": int(min(max(now.st_mtime, 0), 4102444800)), "detected": detect_type(data[:64])}
+    return name[:255], data, meta
 
 
 def display_folder(path):
@@ -151,7 +213,7 @@ def upload(bridge, args):
     files, total = [], 0
     for path in args["paths"]:
         try:
-            name, data = read_upload(path)
+            name, data, meta = read_upload(path)
         except (ValueError, OSError) as e:
             return zbcore.error(rid, "REFUSED", f"{os.path.basename(path)[:100]}: {e}")
         if not data:
@@ -159,9 +221,9 @@ def upload(bridge, args):
         total += len(data)
         if total > UPLOAD_MAX_BYTES:
             return zbcore.error(rid, "REFUSED", "files are larger than 10 MB in total")
-        files.append((name, display_folder(path), data))
+        files.append((name, display_folder(path), data, meta))
     ids = []
-    for name, folder, data in files:
+    for name, folder, data, meta in files:
         uid = secrets.token_hex(16)
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
         b64 = base64.b64encode(data).decode("ascii")
@@ -169,7 +231,7 @@ def upload(bridge, args):
         safe_name = "".join(c if c.isprintable() and c != "/" else "_" for c in name) or "file"
         for i, piece in enumerate(pieces):
             resp = bridge.call("upload_chunk", {"uploadId": uid, "index": i, "total": len(pieces), "name": safe_name,
-                                                "folder": folder, "mimeType": mime, "data": piece})
+                                                "folder": folder, "mimeType": mime, "data": piece, **meta})
             if not resp.get("ok"):
                 return resp
         ids.append(uid)

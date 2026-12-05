@@ -53,7 +53,12 @@ function render(d) {
       const li = document.createElement("li");
       // The folder too (ZB-14), so a harmless-looking name from an unexpected place stands out.
       const folder = typeof f.folder === "string" && f.folder ? f.folder.replace(/\/+$/, "") : "(unknown folder)";
-      li.textContent = `${folder}/${f.name} (${size(f.bytes)})`;
+      // Finding 4: what the file really is (from its first bytes) and when it last changed, so a key file renamed
+      // meeting-notes.txt, or a copy made a minute ago, stands out.
+      const when = Number.isInteger(f.modified) && f.modified > 0
+        ? `changed ${new Date(f.modified * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
+      const what = typeof f.detected === "string" && f.detected ? f.detected : "";
+      li.textContent = `${folder}/${f.name} (${[size(f.bytes), what, when].filter(Boolean).join(", ")})`;
       list.appendChild(li);
     }
     $("body").appendChild(list);

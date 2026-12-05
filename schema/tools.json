@@ -2101,7 +2101,9 @@
      "name",
      "folder",
      "mimeType",
-     "data"
+     "data",
+     "modified",
+     "detected"
     ],
     "properties": {
      "uploadId": {
@@ -2141,6 +2143,19 @@
       "minLength": 4,
       "maxLength": 600000,
       "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+     },
+     "modified": {
+      "description": "The file's modification time (Unix seconds), for the upload prompt only.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4102444800
+     },
+     "detected": {
+      "description": "What the file's first bytes say it is, for the upload prompt only.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^[ -~]+$"
      }
     }
    },

@@ -24,6 +24,11 @@ Fixes from the December 2026 security assessment.
   code, 2FA, API key, secret or token. `read_tree` also hides values that look
   like a token in any field. It is best effort: an unlabelled field can't be
   recognised.
+- **Staging a file for upload is harder.** Hard-linked files and files that
+  contain a private key are refused. A file created, changed or moved into
+  `~/Downloads` or `~/Desktop` in the last 10 minutes waits until it's 10
+  minutes old (folders in `ZENBRIDGE_UPLOAD_DIRS` don't wait). The upload window
+  now shows what each file's contents look like and when it last changed.
 - **Tools carry MCP annotations** saying which only read and which act on the
   web, so Claude Code can treat them differently.
 - **Fixed:** a question about moving between public sites and local addresses
