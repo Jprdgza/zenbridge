@@ -1,8 +1,8 @@
 # Handoff: security assessment fixes (2026-12)
 
-Branch `security/assessment-2026-12`, based on 1.5.4 (`4c0d55e`). One commit per finding. Nothing is pushed,
-tagged, released or version-bumped: `manifest.json` stays at 1.5.4 and `CHANGELOG.md` has an unreleased
-`## [1.5.5]` section, so merging this branch alone does not trigger `release.yml`.
+Branch `security/assessment-2026-12`, based on 1.5.4 (`4c0d55e`). One commit per finding, then a version
+bump to 1.5.5 (`manifest.json`, serverInfo, dated `CHANGELOG.md`), merged into `main` locally. Nothing is
+pushed, tagged or released: the release runs only when the owner pushes the `v1.5.5` tag.
 
 Run everything from the repo root:
 
@@ -359,15 +359,14 @@ npm ci --ignore-scripts && npm audit --package-lock-only --audit-level=high && n
 
 ## Before releasing (owner's call)
 
-- Version: `extension/manifest.json` and `server/zenbridge_mcp.py` serverInfo are still `1.5.4`.
-  `CHANGELOG.md` has `## [1.5.5] - Unreleased`: set the date and bump both files when you decide to
-  release. `release.yml` requires the tag, manifest and changelog to match.
+- Version: bumped to 1.5.5 in `extension/manifest.json`, `server/zenbridge_mcp.py` serverInfo and
+  `CHANGELOG.md` (dated 2026-12-05; change the date if the release goes out later). `release.yml`
+  requires the tag, manifest and changelog to match.
 - New behavior users will notice:
   - more Allow windows: new sites, data between sites, history after mixed work;
   - fresh files in `~/Downloads` wait 10 minutes.
   - Consider calling this out in the AMO release notes.
-- The private repo (`~/Zen/zenbridge`) has not been updated. These changes still need mirroring there
-  (extension ID differs).
+- The private repo (`~/Zen/zenbridge`) has the same fixes, also bumped to 1.5.5 and merged into its `main`.
 
 ## GitHub and AMO settings only the owner can check
 
