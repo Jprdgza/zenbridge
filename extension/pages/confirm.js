@@ -80,6 +80,11 @@ function render(d) {
       list.appendChild(li);
     }
     $("body").appendChild(list);
+    if (d.newSite) line("Claude's tab is on this site, which you haven't handed it or allowed since it was turned on.");
+    if (d.cross) {
+      line(d.local ? "This is a local address: it reaches services on your computer or network."
+        : "Claude has worked on local addresses since it was turned on, and this is a public site.");
+    }
     line("Claude chose these files. If you didn't ask for this upload, the page may be trying to get them.");
     $("allow").textContent = "Upload";
   } else if (d.kind === "site") {
@@ -96,6 +101,14 @@ function render(d) {
     if (d.longQuery) line("The address carries a lot of extra text after the ? or #. That is a common way to send data to a site.");
     sources(d, d.here ? "What Claude does here could include what it read on:" : "The text in this address could include what Claude read on:");
     $("allow").textContent = d.here ? "Allow" : "Open";
+  } else if (d.kind === "reload") {
+    $("title").textContent = "Let Claude reload these tabs?";
+    line(String(d.origin), "site");
+    if (d.sites.length > 1) { line("It would reload tabs on all of these sites:"); names(d.sites.map((s) => s.origin), d.more); }
+    if (d.sites.some((s) => s.newSite)) line("You haven't handed Claude every site here, or allowed it, since it was turned on.");
+    if (d.sites.some((s) => s.cross && s.local)) line("At least one is a local address: it reaches services on your computer or network.");
+    if (d.sites.some((s) => s.cross && !s.local)) line("Claude has worked on local addresses since it was turned on, and at least one of these is a public site.");
+    $("allow").textContent = "Reload";
   } else if (d.kind === "history") {
     // Finding 6: Claude has been on both public sites and local addresses, and history could cross between them.
     $("title").textContent = d.direction === "forward" ? "Let Claude go forward in this tab?" : "Let Claude go back in this tab?";

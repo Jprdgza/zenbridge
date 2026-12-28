@@ -4,6 +4,14 @@
 // Every host request goes through handleRequest(): the single choke point.
 
 const armed = new Map();  // tabId -> Set of scope entries (origins, or "scheme://host:*")
+// ZB-11: when you handed each of those over. After ZB_SESSION_MAX_HOURS it is taken back, session or not. A tab Claude opens
+// counts from the session's start, or from the newest tab you handed over: opening tabs never buys more time.
+const armedAt = new Map();  // tabId -> ms
+function arm(tabId, scope, at) {
+  armed.set(tabId, scope);
+  armedAt.set(tabId, at);
+  scheduleExpiry();
+}
 const NO_ID = "0".repeat(16);
 const PAGE_CODES = ["OUT_OF_SCOPE", "INVALID", "REFUSED", "INTERNAL"];
 
@@ -213,12 +221,18 @@ let sessionStartedAt = 0;
 let expiryTimer = null;
 const sessionLeftMs = () => sessionStartedAt + ZB_SESSION_MAX_HOURS * 3600000 - Date.now();
 function sessionExpired() { return session && sessionLeftMs() <= 0; }
+const tabLeftMs = (tabId) => (armedAt.get(tabId) || 0) + ZB_SESSION_MAX_HOURS * 3600000 - Date.now();
+// Runs on a timer and before every tool call.
+function expireOld() {
+  if (sessionExpired()) endAll();
+  for (const tabId of [...armed.keys()]) if (tabLeftMs(tabId) <= 0) disarm(tabId);
+}
 function scheduleExpiry() {
   clearTimeout(expiryTimer);
-  if (!session) return;
+  if (!session && !armed.size) return;
   // Re-check at least hourly: timers run late after the computer sleeps.
-  expiryTimer = setTimeout(() => { if (sessionExpired()) endAll(); else scheduleExpiry(); },
-    Math.max(1000, Math.min(sessionLeftMs(), 3600000)));
+  const left = [...(session ? [sessionLeftMs()] : []), ...[...armed.keys()].map(tabLeftMs)];
+  expiryTimer = setTimeout(() => { expireOld(); scheduleExpiry(); }, Math.max(1000, Math.min(...left, 3600000)));
 }
 
 function setSession(on, startedAt) {
@@ -304,6 +318,7 @@ function forgetTab(tabId) {
 
 function disarm(tabId) {
   armed.delete(tabId);
+  armedAt.delete(tabId);
   clearTimeout(working.get(tabId));
   working.delete(tabId);
   consoleTabs.delete(tabId);
@@ -332,7 +347,7 @@ browser.browserAction.onClicked.addListener((tab, info) => {
     if (!granted) return;
     if (isLocal(origin)) crossing.handArmedLocal = true;
     sites.approved.add(origin);  // you handed it this site
-    if (decision === "arm") { armed.set(tab.id, zbNewScope(origin, ZB_CONFIG)); setGrouped(tab.id, true); }
+    if (decision === "arm") { arm(tab.id, zbNewScope(origin, ZB_CONFIG), Date.now()); setGrouped(tab.id, true); }
     else if (armed.has(tab.id)) armed.get(tab.id).add(origin);
     setBadge(tab.id, tab.url);
   });
@@ -343,7 +358,7 @@ browser.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status === "complete" && consoleTabs.has(tabId)) hookConsole(tabId);
   if (armed.has(tabId)) setBadge(tabId, tab.url);
 });
-browser.tabs.onRemoved.addListener((tabId) => { armed.delete(tabId); forgetTab(tabId); releaseIfIdle(); });
+browser.tabs.onRemoved.addListener((tabId) => { armed.delete(tabId); armedAt.delete(tabId); forgetTab(tabId); releaseIfIdle(); });
 
 // Network log for network_requests: armed tabs only, newest 500 per tab, credentials in URLs redacted.
 // Each entry remembers the page that made it, so nothing from an out-of-scope page is ever shown.
@@ -433,6 +448,10 @@ settingsReady.then(async () => {
 // (pages/confirm.html). A web page can't script, frame or cover an extension window, and nothing the MCP
 // server or the host sends can answer it: only that page's trusted click calls zbConfirmAnswer. Closing the
 // window, Alt+Shift+K or no answer within confirmTimeoutSeconds (60 s) counts as no.
+// ZB-12: a call asks in one window, naming everything it needs your OK for, and has one deadline, counted from when it
+// arrived and shorter than the host's own timeout: after it the window closes and nothing is done, whatever you click.
+// The one case with a second window: a site you just allowed turns out to live at a local address (ZB-03: that can't be
+// looked up before you allow it). It has only the time that is left.
 const CONFIRM_URL = browser.runtime.getURL("pages/confirm.html");
 const confirms = new Map();  // id -> { details, resolve, windowId, timer }
 function finishConfirm(id, allow) {
@@ -449,18 +468,22 @@ function zbConfirmAnswer(id, allow) { finishConfirm(id, allow === true); }
 browser.windows.onRemoved.addListener((windowId) => {
   for (const [id, c] of confirms) if (c.windowId === windowId) finishConfirm(id, false);
 });
-async function askUser(details) {
+const newCall = () => ({ deadline: Date.now() + ZB_SCHEMA.limits.confirmTimeoutSeconds * 1000, asked: false });
+const tooLate = (call) => Date.now() > call.deadline;
+async function askUser(details, call) {
+  call.asked = true;
+  if (tooLate(call)) return false;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   const answer = new Promise((resolve) => {
     confirms.set(id, { details, resolve, windowId: undefined,
-      timer: setTimeout(() => finishConfirm(id, false), ZB_SCHEMA.limits.confirmTimeoutSeconds * 1000) });
+      timer: setTimeout(() => finishConfirm(id, false), Math.max(0, call.deadline - Date.now())) });
   });
   try {
     const w = await browser.windows.create({ type: "popup", url: `${CONFIRM_URL}#${id}`, width: 480, height: 380 });
     const c = confirms.get(id);
     if (c) c.windowId = w.id; else browser.windows.remove(w.id).catch(ignore);
   } catch (e) { finishConfirm(id, false); }
-  return answer;
+  return await answer && !tooLate(call);
 }
 
 // ---- What a call needs your OK for. One question covers all of it.
@@ -534,15 +557,17 @@ const framesOf = (n) => (n.frames && n.frames.length ? { frames: n.frames.slice(
 // ZB-03: a DNS lookup sends the name itself out, and Claude picks the name, so nothing is looked up before you said yes
 // (or before it is clear that nothing needs asking). If the name then turns out to point at a local address you haven't
 // allowed, that is a second question. Returns the zone.
-async function checkAddress(n, what, tabUrl) {
+async function checkAddress(n, what, tabUrl, call) {
   if ((await resolveZone(n.origin)) !== "local") return "public";
   if (!n.local && zbCrossingNeedsOk(n.origin, true, crossing)) {
     const m = { ...needsOf(n.origin, true, false), cross: true };
-    if (!await askUser({ kind: "cross", origin: n.origin, local: true, ...seenZones() })) throw refusal(m, what, tabUrl);
+    if (!await askUser({ kind: "cross", origin: n.origin, local: true, ...seenZones() }, call)) throw refusal(m, what, tabUrl);
     allowed(m);
   }
   return "local";
 }
+
+const lateError = (tabUrl) => new ZbError("TIMEOUT", "this took longer than the time a call has, so nothing was done", tabUrl);
 
 // ZB-07: exactly what a call would put into the page, for the question about it.
 function payloadOf(tool, a) {
@@ -554,8 +579,8 @@ function payloadOf(tool, a) {
 }
 
 // Before a tool touches the page in `ctx`: ask if anything above applies. Returns the tab as it is after the answer.
-async function checkPage(ctx, tool, args = {}) {
-  const send = !DELIVERS_NOTHING.includes(tool) && tool !== "file_upload";  // file_upload always asks in its own window
+async function checkPage(ctx, tool, call, args = {}) {
+  const send = !DELIVERS_NOTHING.includes(tool);
   const n = needsOf(ctx.origin, zoneByCache(ctx.origin) === "local", send);
   const what = tool === "click" ? "click on" : send ? "act on" : "use";
   const from = ctx.origin;
@@ -563,16 +588,19 @@ async function checkPage(ctx, tool, args = {}) {
   const frames = ctx.frames;
   const text = payloadOf(tool, args);
   if (mustAsk(n)) {
+    if (call.asked) {
+      throw new ZbError("REFUSED", "the page this landed on needs the user's OK too, and one call asks only once; it went back, so call this again", ctx.url);
+    }
     const sources = { ...(n.from.length || n.full ? { tool, ...sourcesOf(n), ...(text === undefined ? {} : { text }) } : {}), ...framesOf(n) };
     const ok = await askUser(n.cross
       ? { kind: "cross", origin: n.origin, local: n.local, ...seenZones(), ...(n.newSite ? { newSite: true } : {}), ...sources }
       : n.newSite ? { kind: "site", url: ctx.url, origin: n.origin, local: n.local, newSite: true, crossing: false, longQuery: false,
         ...seenZones(), from: [], more: 0, ...sources, here: true }
-        : { kind: n.from.length || n.full ? "send" : "frames", origin: n.origin, ...sources });
+        : { kind: n.from.length || n.full ? "send" : "frames", origin: n.origin, ...sources }, call);
     if (!ok) throw refusal(n, what, ctx.url);
     allowed(n);
   }
-  const zone = await checkAddress(n, what, ctx.url);
+  const zone = await checkAddress(n, what, ctx.url, call);
   if (mustAsk(n) || (zone === "local") !== n.local) {
     ctx = await resolveArmedTab(ctx.tab.id);  // the tab may have moved on while you decided
     if (ctx.origin !== from) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was done", ctx.url);
@@ -588,18 +616,20 @@ async function checkPage(ctx, tool, args = {}) {
 // Before tab_open or navigate takes Claude to `url`. Anything in an address can carry data, its path too (ZB-01), so
 // sites Claude read count unless this exact address is a link the target site itself showed. In go-anywhere mode a
 // query and fragment over ZB_LONG_QUERY characters always asks. The window shows the whole URL. Returns the zone.
-async function checkDestination(url, tabUrl) {
+async function checkDestination(url, tabUrl, call) {
   const origin = zbOriginOf(url);
   const ownLink = !!linksFrom.get(origin) && linksFrom.get(origin).has(new URL(url).href);
   const n = needsOf(origin, zoneByCache(origin) === "local", !ownLink);
   n.longQuery = ZB_CONFIG.goAnywhere && zbUrlExtraLength(url) > ZB_LONG_QUERY;
   if (mustAsk(n)) {
     const ok = await askUser({ kind: "site", url, origin, local: n.local, newSite: n.newSite, crossing: n.cross, longQuery: n.longQuery,
-      ...seenZones(), ...sourcesOf(n), ...(addressKnown(origin) ? {} : { unresolved: true }) });
+      ...seenZones(), ...sourcesOf(n), ...(addressKnown(origin) ? {} : { unresolved: true }) }, call);
     if (!ok) throw refusal(n, "open", tabUrl);
     allowed(n);
   }
-  return checkAddress(n, "open", tabUrl);
+  const zone = await checkAddress(n, "open", tabUrl, call);
+  if (tooLate(call)) throw lateError(tabUrl);
+  return zone;
 }
 
 // ZB-02: a page load zenbridge stopped in this tab, once. Only the site is named, never the address.
@@ -726,7 +756,7 @@ async function openIn(tabId, url, origin, scope) {
   // origin is already user-approved (zbOpenAllowed); still require the host grant from their click, and that Claude
   // wasn't turned off meanwhile (which empties pending).
   if (ZB_CONFIG.autoArmOpened && await browser.permissions.contains({ origins: [zbHostPattern(origin)] }) && pending.has(tabId)) {
-    armed.set(tabId, scope);
+    arm(tabId, scope, session ? sessionStartedAt : Math.max(0, ...armedAt.values()));
     setBadge(tabId, tab.url);
     setGrouped(tabId, true);
     isArmed = true;
@@ -762,7 +792,7 @@ const TOOLS = {
     await browser.tabs.update(ctx.tab.id, { active: true });
     return { tabId: ctx.tab.id };
   },
-  async tab_open(a) {
+  async tab_open(a, ctx, call) {
     const origin = zbOriginOf(a.url);
     // Local addresses only while Claude is on (a session the user started), so a tab handed over on a
     // public site can't be used to reach them; otherwise only origins an armed tab already has.
@@ -771,7 +801,7 @@ const TOOLS = {
       throw new ZbError("OUT_OF_SCOPE", ZB_CONFIG.goAnywhere ? "this site cannot be opened (add-on store)"
         : "tab_open is limited to origins already in an armed tab's scope, plus local addresses while Claude is on");
     }
-    const zone = await checkDestination(a.url);
+    const zone = await checkDestination(a.url, undefined, call);
     crossing.touched.add(zone);
     // ZB-08: an empty tab first, so its very first request already goes through the checks an armed tab's do.
     const tab = await browser.tabs.create({ url: "about:blank", active: true });
@@ -787,13 +817,13 @@ const TOOLS = {
     disarm(ctx.tab.id);
     return { tabId: ctx.tab.id };
   },
-  async navigate(a, ctx) {
+  async navigate(a, ctx, call) {
     const before = ctx.tab.url;
     if (a.history) {
       // Finding 6: history can land anywhere in the tab's past. Once Claude has been on both public sites and
       // local addresses, going back or forward is your call first; wherever it lands is checked again after.
       if (crossing.touched.has("public") && crossing.touched.has("local") && !crossing.approved.has(`history ${ctx.tab.id}`)) {
-        const ok = await askUser({ kind: "history", origin: ctx.origin, direction: a.history });
+        const ok = await askUser({ kind: "history", origin: ctx.origin, direction: a.history }, call);
         if (!ok) {
           throw new ZbError("REFUSED", `the user did not allow Claude to go ${a.history} in this tab: Claude has worked on both `
             + "public sites and local addresses, so history could cross between them (no answer within 60 s counts as no)", ctx.url);
@@ -805,7 +835,7 @@ const TOOLS = {
       const landed = zbOriginOf(tab.url);
       throwIfBlocked(ctx.tab.id, ctx.scope, null, ctx.url);
       if (landed && landed !== ctx.origin && zbInScope(ctx.scope, landed)) {
-        try { await checkPage({ tab, scope: ctx.scope, origin: landed, url: tab.url }, "read_page"); } catch (e) {
+        try { await checkPage({ tab, scope: ctx.scope, origin: landed, url: tab.url }, "read_page", call); } catch (e) {
           // Not allowed: step back to where it was, and say so.
           await (a.history === "back" ? browser.tabs.goForward(ctx.tab.id) : browser.tabs.goBack(ctx.tab.id)).catch(ignore);
           throw e;
@@ -818,13 +848,13 @@ const TOOLS = {
       return { tabId: ctx.tab.id, url, ...openedAt(ctx.scope, landed, landed) };
     }
     if (!zbInScope(ctx.scope, zbOriginOf(a.url))) throw new ZbError("OUT_OF_SCOPE", "target origin is not in this tab's scope", ctx.url);
-    await checkDestination(a.url, ctx.url);
+    await checkDestination(a.url, ctx.url, call);
     await browser.tabs.update(ctx.tab.id, { url: a.url });
     const tab = await settled(ctx.tab.id, before);
     throwIfBlocked(ctx.tab.id, ctx.scope, zbOriginOf(a.url), ctx.url);  // it answered with a redirect to a site you haven't allowed
     return { tabId: ctx.tab.id, url: zbRedactUrl(a.url), ...openedAt(ctx.scope, zbOriginOf(tab.url), zbOriginOf(a.url)) };
   },
-  async reload(a) {
+  async reload(a, ctx, call) {
     const todo = [];
     for (const [tabId, scope] of [...armed]) {
       let tab;
@@ -832,22 +862,32 @@ const TOOLS = {
       if (!zbInScope(scope, zbOriginOf(tab.url)) || !zbGlobMatch(a.urlPattern, tab.url)) continue;
       todo.push(tab);
     }
-    // Finding 6: reloading a page is acting on it. Each tab's site is checked like any other tool call (a local
-    // tab after public work asks first); if you say no to any, nothing is reloaded.
-    const before = [...crossing.touched];
-    const zones = [];
+    // Finding 6: reloading a page is acting on it, so each tab's site is checked like for any other tool call. ZB-12: one
+    // window names every site that needs your OK; if you say no, nothing is reloaded. These pages are already loaded, so
+    // looking their names up first tells nobody anything. Tabs in one reload don't count as crossings of each other.
+    const needs = new Map();
     for (const tab of todo) {
-      await checkPage({ tab, scope: armed.get(tab.id), origin: zbOriginOf(tab.url), url: tab.url }, "read_page");
-      zones.push(...crossing.touched);
-      crossing.touched.clear();  // tabs in one reload don't count as crossings of each other
-      for (const z of before) crossing.touched.add(z);
+      const origin = zbOriginOf(tab.url);
+      if (!needs.has(origin)) needs.set(origin, needsOf(origin, (await resolveZone(origin)) === "local", false));
     }
+    const ask = [...needs.values()].filter(mustAsk);
+    if (ask.length) {
+      const ok = await askUser({ kind: "reload", origin: ask[0].origin, sites: ask.slice(0, 20).map(({ origin, local, newSite, cross }) => ({ origin, local, newSite, cross })),
+        more: Math.max(0, ask.length - 20), ...seenZones() }, call);
+      if (!ok) throw refusal(ask[0], "reload", undefined);
+      for (const n of ask) allowed(n);
+      for (const tab of todo) {
+        const now = await resolveArmedTab(tab.id);  // it may have moved on while you decided
+        if (now.origin !== zbOriginOf(tab.url)) throw new ZbError("REFUSED", "a page changed while waiting for the user; nothing was reloaded", now.url);
+      }
+    }
+    if (tooLate(call)) throw lateError();
     const reloaded = [];
     for (const tab of todo) {
       await browser.tabs.reload(tab.id, { bypassCache: !!a.bypassCache });
       reloaded.push(tab.id);
     }
-    for (const z of zones) crossing.touched.add(z);
+    for (const n of needs.values()) crossing.touched.add(n.local ? "local" : "public");
     return { reloaded };
   },
   async screenshot(a, ctx) {
@@ -1019,7 +1059,7 @@ const TOOLS = {
     u.t = now;
     return { received: u.got };
   },
-  async file_upload(a, ctx) {
+  async file_upload(a, ctx, call) {
     const files = [];
     for (const id of a.uploads) {
       const u = uploads.get(id);
@@ -1032,13 +1072,19 @@ const TOOLS = {
     // copy made a minute ago stands out.
     const sizes = files.map((f) => ({ name: f.name, folder: f.folder, bytes: Math.floor(f.data.length * 3 / 4) - (f.data.match(/=*$/)[0].length),
       modified: f.modified, detected: f.detected }));
-    const ok = await askUser({ kind: "upload", origin: ctx.origin, files: sizes });
+    // ZB-12: this window also covers a site you haven't allowed yet, and the public/local line.
+    const n = needsOf(ctx.origin, zoneByCache(ctx.origin) === "local", false);
+    const ok = await askUser({ kind: "upload", origin: ctx.origin, files: sizes, ...(n.newSite ? { newSite: true } : {}),
+      ...(n.cross ? { cross: true, local: n.local, ...seenZones() } : {}) }, call);
     if (!ok) {
       throw new ZbError("REFUSED", "the user did not allow this upload: zenbridge asks before every upload "
         + "(no answer within 60 s counts as no)", ctx.url);
     }
+    allowed(n);
+    crossing.touched.add(await checkAddress(n, "upload to", ctx.url, call));
     const now = await resolveArmedTab(ctx.tab.id);  // the tab may have moved on while you decided
     if (now.origin !== ctx.origin) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was uploaded", now.url);
+    if (tooLate(call)) throw lateError(ctx.url);
     const { tabId, uploads: _ids, ...target } = a;
     await cue(now, { kind: "type", selector: target.selector, ref: target.ref, x: target.x, y: target.y }, false);  // shown again after the wait
     const r = await inject(now, zbPage, { op: "upload", ...target, files: files.map(({ name, mimeType, data }) => ({ name, mimeType, data })) }, 12000);  // the page never learns where
@@ -1047,8 +1093,8 @@ const TOOLS = {
   },
 };
 
-// Activity cue per tool: a cursor/highlight on the target, a glow only, or nothing.
-const CUES = { click: "click", hover: "hover", drag: "hover", type: "type", key: "type", form_input: "type", file_upload: "type",
+// Activity cue per tool: a cursor/highlight on the target, a glow only, or nothing (file_upload shows its own, after you answer).
+const CUES = { click: "click", hover: "hover", drag: "hover", type: "type", key: "type", form_input: "type",
   scroll: "scroll", read_page: "glow", read_tree: "glow", find: "glow", inject_css: "glow", wait_for: "glow" };
 
 // Tools that never touch the page they are given: navigate checks its target instead, and switching to or closing a
@@ -1070,7 +1116,7 @@ async function handleRequest(msg) {
     if (typeof tabUrl === "string") out.tabUrl = tabUrl.slice(0, 2048);
     return out;
   };
-  if (sessionExpired()) endAll();
+  expireOld();
   const err = zbValidateRequest(ZB_SCHEMA, msg);
   if (err) return fail("INVALID", err);
   if (!ZB_SCHEMA.tools[msg.tool]["x-internal"]) {  // upload pieces are part of one file_upload
@@ -1089,11 +1135,13 @@ async function handleRequest(msg) {
     }
   }
   let ctx = null;
+  const call = newCall();
   try {
     if (Object.hasOwn(msg.args, "tabId")) ctx = await resolveArmedTab(msg.args.tabId);
     if (ctx && !NO_PAGE.includes(msg.tool)) {
       throwIfBlocked(ctx.tab.id, ctx.scope, ctx.origin, ctx.url);
-      ctx = await checkPage(ctx, msg.tool, msg.args);
+      if (msg.tool !== "file_upload") ctx = await checkPage(ctx, msg.tool, call, msg.args);  // that one always asks, in its own window
+      if (tooLate(call)) throw lateError(ctx.url);
     }
     if (ctx && msg.tool === "navigate") blocked.delete(ctx.tab.id);  // it asks about its own target
     if (ctx && !TELLS_NOTHING.includes(msg.tool)) remember(sites.read, ctx.origin);
@@ -1103,7 +1151,7 @@ async function handleRequest(msg) {
       const a = msg.tool === "drag" ? msg.args.from : msg.args;
       await cue(ctx, kind === "glow" ? { kind } : { kind, selector: a.selector, ref: a.ref, x: a.x, y: a.y }, kind !== "glow");
     }
-    const result = await TOOLS[msg.tool](msg.args, ctx);
+    const result = await TOOLS[msg.tool](msg.args, ctx, call);
     const rerr = zbValidateResult(ZB_SCHEMA, msg.tool, result);
     if (rerr) return fail("INTERNAL", `unexpected result (${rerr})`, ctx && ctx.url);
     const out = { v: 1, id, ok: true, result };

@@ -153,7 +153,7 @@ Requirements:
   button gets an **AI** badge, and Claude can open and drive its own tabs. It
   turns itself off after 8 hours.
 - **Hand Claude one of your tabs:** click the toolbar button on that tab (**ON**
-  badge). Click again to take it back. Handed-over tabs reset when the browser
+  badge). Click again to take it back. Each is taken back after 8 hours. Handed-over tabs reset when the browser
   restarts.
 - **Turn everything off:** **Alt+Shift+K**. This releases every tab and revokes
   the permission, so Claude stays off until you turn it on again.

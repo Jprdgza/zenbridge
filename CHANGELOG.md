@@ -42,6 +42,12 @@ Fixes from a second security review.
   so covers that clicks pass through no longer hide it. The toolbar badge says
   WORK while Claude uses a tab: a page can still draw over the overlay between
   actions, but never over the toolbar.
+- **One window and one deadline per request.** Everything a request needs your OK
+  for is in one window (uploads and reloads of several sites too), and 60 seconds
+  after the request came in, nothing happens any more, even if you click Allow.
+  Only a site that turns out to be at a local address asks a second time.
+- **Tabs you hand over are taken back after 8 hours,** even when Claude isn't
+  turned on as a whole.
 - **Releases can be verified.** Each released file now has build provenance:
   `gh attestation verify <file> --repo Jprdgza/zenbridge`. The build tools'
   known advisories are patched, or named with a reason and an end date in

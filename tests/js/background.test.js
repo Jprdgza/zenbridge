@@ -78,7 +78,8 @@ function load({ grant = true, page = {}, hasPermission = true, goAnywhere = fals
     runtime: { getURL: (p) => `moz-extension://zb/${p}`, onInstalled: ev("installed"),
       connectNative: (name) => { calls.push(["connectNative", name]); return port; } },
   };
-  const timers = hang.length ? { setTimeout, clearTimeout } : { setTimeout: () => 0, clearTimeout: () => {} };
+  const timers = hang.length ? { setTimeout: (f, ms) => { const t = setTimeout(f, ms); if (ms > 30000) t.unref(); return t; }, clearTimeout }  // hour-long ones must not keep node alive
+    : { setTimeout: () => 0, clearTimeout: () => {} };
   const asked = [];  // what the Allow window showed, in order
   const ctx = vm.createContext({ browser, URL, crypto, ...timers, console });
   for (const f of manifest.background.scripts) {
@@ -949,7 +950,7 @@ test("ZB-11: after waiting for your upload answer, the overlay is cued and check
   const r = await b.call("file_upload", { tabId: 1, uploads: [id], selector: "input" });
   assert.ok(r.ok, JSON.stringify(r.error));
   const order = b.calls.filter((c) => c[0] === "confirm" || c[0] === "exec").map((c) => c[0] === "confirm" ? "confirm" : c[2]);
-  assert.deepStrictEqual(order, ["zbShow", "confirm", "zbShow", "zbPage"]);
+  assert.deepStrictEqual(order, ["confirm", "zbShow", "zbPage"]);
   assert.deepStrictEqual(b.guards.at(-1), ["zbPage", true]);
 });
 
@@ -1709,4 +1710,90 @@ test("ZB-06: the badge says WORK while Claude uses a tab, even with activity cue
     await b.call("read_page", { tabId: 1 });
     assert.strictEqual(b.calls.filter((c) => c[0] === "badge" && c[2] === "WORK").length, 1);
   }
+});
+
+// ------------------------------------------------------------ ZB-12: one window and one deadline per call. ZB-11: hand-armed tabs expire
+const jump = (b, ms) => vm.runInContext(`{ const t = Date.now; Date.now = () => t() + ${ms}; }`, b.ctx);
+const openQuestion = (b) => vm.runInContext("[...confirms.keys()][0]", b.ctx);
+const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setImmediate(r)); };
+const HOUR = 3600000;
+
+test("ZB-12: a call that crosses, is new and could carry data opens one window that says all of it", async () => {
+  const b = load({ goAnywhere: true, page: everyOp });
+  b.tabs[3] = { url: "https://mail.example/inbox", title: "Inbox", windowId: 1 };
+  await b.click(3);
+  await b.call("read_page", { tabId: 3 });
+  b.tabs[3].url = "http://localhost:3000/admin";  // back-forward cache: no request to stop
+  assert.ok((await b.call("type", { tabId: 3, text: "abc" })).ok);
+  assert.strictEqual(b.asked.length, 1);
+  const q = b.asked[0];
+  assert.deepStrictEqual([q.kind, q.origin, q.newSite, q.from, q.text], ["cross", "http://localhost:3000", true, ["https://mail.example"], "abc"]);
+});
+
+test("ZB-12: file_upload to a new site across the line asks once, with the files, the site and the crossing in one window", async () => {
+  const b = load({ goAnywhere: true, page: { ...everyOp, zbPage: () => ({ ok: true, files: 1, bytes: 3, target: "input" }) } });
+  b.tabs[3] = { url: "http://localhost:3000/admin", title: "x", windowId: 1 };
+  await b.click(3);
+  await b.call("read_page", { tabId: 3 });
+  b.tabs[3].url = "https://forum.example/";
+  const uploadId = "a".repeat(32);
+  await b.call("upload_chunk", { uploadId, index: 0, total: 1, name: "a.txt", folder: "~/Downloads", modified: 1764900000, detected: "text", mimeType: "text/plain", data: "QUJD" });
+  const r = await b.call("file_upload", { tabId: 3, ref: "ref_1", uploads: [uploadId] });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(b.asked.length, 1);
+  assert.deepStrictEqual([b.asked[0].kind, b.asked[0].newSite, b.asked[0].cross, b.asked[0].local], ["upload", true, true, false]);
+  const first = b.calls.findIndex((c) => c[0] === "exec" && c[1] === 3 && c[2] === "zbShow" && b.calls.indexOf(c) > b.calls.findIndex((x) => x[0] === "confirm"));
+  assert.ok(first > 0, "the page isn't touched before the answer, and the cue shows after it");
+});
+
+test("ZB-12: reloading tabs on several sites that each need an OK asks once, naming them all; no reloads none", async () => {
+  for (const [confirm, n] of [["allow", 2], ["deny", 0]]) {
+    const b = load({ goAnywhere: true, page: everyOp, confirm });
+    b.tabs[4] = { url: "https://two.example/", title: "2", windowId: 1 };
+    await b.click(3); await b.click(4);
+    b.tabs[3].url = "https://new-a.example/"; b.tabs[4].url = "https://new-b.example/";
+    const r = await b.call("reload", { urlPattern: "*" });
+    assert.strictEqual(r.ok, n > 0);
+    assert.strictEqual(b.asked.length, 1);
+    assert.deepStrictEqual([b.asked[0].kind, b.asked[0].sites.map((s) => s.origin)], ["reload", ["https://new-a.example", "https://new-b.example"]]);
+    assert.strictEqual(b.calls.filter((c) => c[0] === "reload").length, n);
+  }
+});
+
+test("ZB-12: an Allow after the deadline runs nothing", async () => {
+  for (const [tool, args, ran] of [["type", { tabId: 3, text: "abc" }, "exec"], ["navigate", { tabId: 3, url: "https://third.example/" }, "update"], ["reload", { urlPattern: "*" }, "reload"]]) {
+    const b = load({ goAnywhere: true, page: everyOp, confirm: "ignore" });
+    await b.click(3);
+    b.tabs[3].url = "https://new.example/";
+    const before = b.calls.length;
+    const p = b.call(tool, args);
+    await until(() => b.asked.length);
+    jump(b, 60001);
+    b.ctx.zbConfirmAnswer(openQuestion(b), true);
+    assert.strictEqual((await p).ok, false, tool);
+    assert.ok(!b.calls.slice(before).some((c) => c[0] === ran), `${tool} did nothing`);
+    assert.strictEqual((await b.call("tabs_list", {})).ok, true);
+    assert.ok(b.calls.some((c) => c[0] === "windows.remove"), "the window is closed");
+  }
+});
+
+test("ZB-12: every tool that can ask gives the host time for it", () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(EXT, "..", "schema", "tools.json"), "utf8"));
+  const silent = ["tabs_list", "tab_switch", "tab_close", "upload_chunk"];
+  for (const [name, t] of Object.entries(schema.tools)) assert.strictEqual(!!t["x-confirm"], !silent.includes(name), name);
+});
+
+test("ZB-11: a tab you handed over is taken back after 8 hours, session or not, and so is a tab opened from it", async () => {
+  const b = load({ page: everyOp });
+  await b.click(3);
+  jump(b, 5 * HOUR);
+  assert.ok((await b.call("tab_open", { url: "https://github.com/more" })).result.armed);
+  assert.strictEqual(b.armed().size, 2);
+  jump(b, 3 * HOUR + 1000);
+  assert.strictEqual((await b.call("read_page", { tabId: 3 })).error.code, "NOT_ARMED");
+  assert.strictEqual((await b.call("read_page", { tabId: 50 })).error.code, "NOT_ARMED", "opening a tab doesn't start a new 8 hours");
+  assert.strictEqual(b.armed().size, 0);
+  assert.ok(b.calls.some((c) => c[0] === "permissions.remove"));
+  await b.click(3);
+  assert.ok((await b.call("read_page", { tabId: 3 })).ok, "handing it over again starts a new 8 hours");
 });
