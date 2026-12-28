@@ -87,7 +87,7 @@ class ManifestGuards(unittest.TestCase):
 
     def test_exact_permissions(self):
         self.assertEqual(self.m["permissions"], ["nativeMessaging", "scripting", "activeTab", "tabGroups", "storage", "webRequest",
-                                                 "webRequestBlocking", "dns"])
+                                                 "webRequestBlocking", "webNavigation", "dns"])
         self.assertEqual(self.m["optional_permissions"], ["http://*/*", "https://*/*", "<all_urls>"])
         self.assertEqual(self.m["manifest_version"], 2)
         self.assertTrue(self.m["background"]["persistent"])

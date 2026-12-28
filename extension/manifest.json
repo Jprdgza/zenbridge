@@ -26,6 +26,7 @@
     "storage",
     "webRequest",
     "webRequestBlocking",
+    "webNavigation",
     "dns"
   ],
   "optional_permissions": [

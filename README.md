@@ -260,8 +260,9 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
   one.
 - A tab in a minimized window or another workspace may not render for a
   screenshot; switch to it and try again.
-- With go-anywhere off, screenshots are refused when cross-origin iframes are
-  visible.
+- With go-anywhere off, screenshots are refused when the page has any
+  cross-origin iframe. With it on, zenbridge asks before a screenshot shows
+  frames from sites you haven't allowed.
 - The OS file picker, native `<select>` popups and OS dialogs can't be driven;
   use `file_upload` and `form_input` instead.
 - Console capture starts the first time Claude asks for it, so messages logged

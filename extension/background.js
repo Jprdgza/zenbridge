@@ -27,7 +27,8 @@ const crossing = { touched: new Set(), handArmedLocal: false, approved: new Set(
 // Moving data between sites is your call (finding 1, ZB-01..04). approved = origins you handed Claude or allowed it to
 // use, read = origins whose content reached Claude, sends = "from to" pairs you allowed it to carry data across.
 // Cleared when Claude is turned off.
-const sites = { approved: new Set(), read: new Set(), sends: new Set() };
+// framed = sites you allowed to show in screenshots as frames of another page (not to be used themselves).
+const sites = { approved: new Set(), framed: new Set(), read: new Set(), sends: new Set() };
 // A full set never forgets: once read or sends can't grow, zenbridge can't tell what is new, so every send asks.
 const SITES_MAX = 2000;
 let sitesFull = false;
@@ -439,13 +440,14 @@ function needsOf(origin, local, send) {
   return { origin, local, cross: zbCrossingNeedsOk(origin, local, crossing), newSite: !sites.approved.has(origin),
     from: send ? zbSendSources(sites.read, origin, sites.sends) : [], full: !!send && sitesFull };
 }
-const mustAsk = (n) => !!(n.cross || n.newSite || n.from.length || n.full || n.longQuery);
+const mustAsk = (n) => !!(n.cross || n.newSite || n.from.length || n.full || n.longQuery || (n.frames && n.frames.length));
 const sourcesOf = (n) => ({ from: n.from.slice(0, 20), more: Math.max(0, n.from.length - 20), ...(n.full ? { full: true } : {}) });
 const seenZones = () => ({ seenPublic: crossing.touched.has("public"), seenLocal: crossing.touched.has("local") });
 function refusal(n, what, tabUrl) {
   const why = [n.newSite && "it is a site Claude hasn't used since it was turned on",
     n.cross && "it moves between public sites and local addresses",
     n.longQuery && `its query is longer than ${ZB_LONG_QUERY} characters`,
+    n.frames && n.frames.length && "the page shows frames from other sites",
     (n.from.length || n.full) && "it could carry what Claude read on another site"].filter(Boolean);
   return new ZbError("REFUSED", `the user did not allow Claude to ${what} ${n.origin} (asked because ${why.join("; ")}; `
     + "no answer within 60 s counts as no)", tabUrl);
@@ -454,7 +456,49 @@ function allowed(n) {  // you clicked Allow
   if (n.cross) crossing.approved.add(zbCrossingKey(n.origin, n.local));
   sites.approved.add(n.origin);
   for (const f of n.from) remember(sites.sends, zbSendKey(f, n.origin));
+  for (const f of n.frames || []) {
+    sites.framed.add(f.origin);
+    // You allowed seeing the page and its frames together, whichever side of the public/local line each is on.
+    crossing.approved.add(zbCrossingKey(f.origin, f.local));
+    if (f.cross) crossing.approved.add(zbCrossingKey(n.origin, n.local));
+  }
 }
+
+// ZB-05: every frame in a tab, from the browser itself: a page can't hide one from this list (in a shadow root, say, or
+// deeply nested). Returns the frame sites other than the page's own; about:blank and srcdoc frames belong to the frame
+// they are in. unknown = something that is neither a site nor the page's own data: page (another add-on's frame).
+async function foreignFrames(tabId, pageOrigin) {
+  let list = null;
+  try { list = await browser.webNavigation.getAllFrames({ tabId }); } catch (e) { list = null; }
+  if (!Array.isArray(list) || !list.length) return null;
+  const byId = new Map(list.map((f) => [f.frameId, f]));
+  const originOf = (f, depth) => {
+    if (!f || depth > 200) return "?";
+    const url = String(f.url || "");
+    if (/^about:(blank|srcdoc)([?#]|$)/.test(url)) return f.frameId === 0 ? "?" : originOf(byId.get(f.parentFrameId), depth + 1);
+    if (url.startsWith("data:")) return "data:";
+    return zbOriginOf(url.startsWith("blob:") ? url.slice(5) : url) || "?";
+  };
+  const all = new Set(list.map((f) => originOf(f, 0)));
+  all.delete(pageOrigin);
+  return { sites: [...all].filter((o) => o !== "?" && o !== "data:"), data: all.has("data:"), unknown: all.has("?") };
+}
+// Before a screenshot. A tab limited to its own sites shows no foreign frame at all; in go-anywhere mode each frame's site
+// is checked like a page (you allowed it, and it is on the same side of the public/local line). Returns the ones to ask about.
+const FRAMES_REFUSED = "page shows cross-origin frames/embeds that a screenshot would reveal; use click/scroll instead";
+async function checkFrames(ctx, pageLocal) {
+  const f = await foreignFrames(ctx.tab.id, ctx.origin);
+  if (!f) throw new ZbError("REFUSED", "the browser didn't list this page's frames, so a screenshot can't be checked", ctx.url);
+  if (f.unknown || (!ctx.scope.has("*") && (f.sites.length || f.data))) throw new ZbError("REFUSED", FRAMES_REFUSED, ctx.url);
+  const state = { ...crossing, touched: new Set([...crossing.touched, pageLocal ? "local" : "public"]) };
+  ctx.frames = await Promise.all(f.sites.map(async (origin) => {  // the page already loaded these, so looking them up tells nobody anything
+    const local = (await resolveZone(origin)) === "local";
+    return { origin, local, cross: zbCrossingNeedsOk(origin, local, state) };
+  }));
+  return ctx.frames.filter((x) => x.cross || !(sites.approved.has(x.origin) || sites.framed.has(x.origin)));
+}
+const framesOf = (n) => (n.frames && n.frames.length ? { frames: n.frames.slice(0, 20).map((f) => f.origin), moreFrames: Math.max(0, n.frames.length - 20),
+  localFrames: n.frames.some((f) => f.local) } : {});
 
 // ZB-03: a DNS lookup sends the name itself out, and Claude picks the name, so nothing is looked up before you said yes
 // (or before it is clear that nothing needs asking). If the name then turns out to point at a local address you haven't
@@ -475,13 +519,15 @@ async function checkPage(ctx, tool) {
   const n = needsOf(ctx.origin, zoneByCache(ctx.origin) === "local", send);
   const what = tool === "click" ? "click on" : send ? "act on" : "use";
   const from = ctx.origin;
+  if (tool === "screenshot" && !ctx.tab.discarded) n.frames = await checkFrames(ctx, n.local);
+  const frames = ctx.frames;
   if (mustAsk(n)) {
-    const sources = n.from.length || n.full ? { tool, ...sourcesOf(n) } : {};
+    const sources = { ...(n.from.length || n.full ? { tool, ...sourcesOf(n) } : {}), ...framesOf(n) };
     const ok = await askUser(n.cross
       ? { kind: "cross", origin: n.origin, local: n.local, ...seenZones(), ...(n.newSite ? { newSite: true } : {}), ...sources }
       : n.newSite ? { kind: "site", url: ctx.url, origin: n.origin, local: n.local, newSite: true, crossing: false, longQuery: false,
         ...seenZones(), from: [], more: 0, ...sources, here: true }
-        : { kind: "send", origin: n.origin, ...sources });
+        : { kind: n.from.length || n.full ? "send" : "frames", origin: n.origin, ...sources });
     if (!ok) throw refusal(n, what, ctx.url);
     allowed(n);
   }
@@ -491,6 +537,10 @@ async function checkPage(ctx, tool) {
     if (ctx.origin !== from) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was done", ctx.url);
   }
   crossing.touched.add(zone);
+  if (frames) {
+    ctx.frames = frames;
+    for (const f of frames) { crossing.touched.add(f.local ? "local" : "public"); remember(sites.read, f.origin); }
+  }
   return ctx;
 }
 
@@ -740,7 +790,7 @@ const TOOLS = {
     const m = await inject(ctx, zbPageMetrics, { fullPage: !!a.fullPage });
     // In go-anywhere mode every origin is in scope, so framed content reveals nothing out of scope.
     if (!ctx.scope.has("*") && m.foreignFrames !== 0) {
-      throw new ZbError("REFUSED", "page shows cross-origin frames/embeds that a screenshot would reveal; use click/scroll instead", ctx.url);
+      throw new ZbError("REFUSED", FRAMES_REFUSED, ctx.url);
     }
     const vw = int(m.vw), vh = int(m.vh), dw = int(m.dw), dh = int(m.dh);
     const g = a.region;
@@ -759,6 +809,12 @@ const TOOLS = {
     // ZB-04: if the tab went to another site while it was captured, the image may show that one: throw it away.
     const now = await resolveArmedTab(ctx.tab.id);
     if (now.origin !== ctx.origin) throw new ZbError("REFUSED", "the page changed site during the screenshot, so the image was thrown away", now.url);
+    // ZB-05: and the same for a frame that wasn't there (or wasn't checked) before it.
+    const after = await foreignFrames(ctx.tab.id, ctx.origin);
+    const known = new Set((ctx.frames || []).map((f) => f.origin));
+    if (!after || after.unknown || (after.data && !ctx.scope.has("*")) || after.sites.some((o) => !known.has(o))) {
+      throw new ZbError("REFUSED", "another site's frame appeared in the page during the screenshot, so the image was thrown away", now.url);
+    }
     const mime = a.fullPage ? "image/jpeg" : "image/png";
     const prefix = `data:${mime};base64,`;
     if (typeof dataUrl !== "string" || !dataUrl.startsWith(prefix)) throw new ZbError("INTERNAL", "unexpected capture format", ctx.url);

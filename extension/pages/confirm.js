@@ -39,6 +39,25 @@ function sources(d, intro) {
   $("body").appendChild(list);
 }
 
+// Sites whose frames a screenshot would show (ZB-05).
+function frames(d) {
+  if (!Array.isArray(d.frames) || !d.frames.length) return;
+  line("This page shows frames from other sites, and Claude would see them:");
+  const list = document.createElement("ul");
+  for (const f of d.frames) {
+    const li = document.createElement("li");
+    li.textContent = String(f);
+    list.appendChild(li);
+  }
+  if (d.moreFrames > 0) {
+    const li = document.createElement("li");
+    li.textContent = `and ${d.moreFrames} more`;
+    list.appendChild(li);
+  }
+  $("body").appendChild(list);
+  if (d.localFrames) line("At least one is a local address: it reaches services on your computer or network.");
+}
+
 function render(d) {
   if (!d) {
     $("title").textContent = "This question has expired";
@@ -85,6 +104,10 @@ function render(d) {
     line(String(d.origin), "site");
     line("Claude has worked on both public sites and local addresses since it was turned on, and this tab's history could take it from one to the other. If it lands across that line, zenbridge asks again.");
     $("allow").textContent = "Allow";
+  } else if (d.kind === "frames") {
+    $("title").textContent = "Let Claude take this screenshot?";
+    line(String(d.origin), "site");
+    $("allow").textContent = "Allow";
   } else if (d.kind === "send") {
     $("title").textContent = d.tool === "click" ? "Let Claude click on this site?"
       : ["type", "form_input", "key"].includes(d.tool) ? "Let Claude enter data on this site?" : "Let Claude act on this site?";
@@ -105,6 +128,7 @@ function render(d) {
     sources(d, "What Claude does here could include what it read on:");
     $("allow").textContent = "Allow";
   }
+  frames(d);
   line("Allow only if you asked Claude to do this.");
   $("deny").focus();
   setTimeout(() => { $("allow").disabled = false; $("allow").tabIndex = -1; }, 1000);

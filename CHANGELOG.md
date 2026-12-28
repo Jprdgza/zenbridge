@@ -22,6 +22,12 @@ Fixes from a second security review.
 - **No DNS lookup before you say yes.** A lookup sends the name out, so zenbridge
   now asks about a new site first ("address not checked yet") and looks up where
   it points after you allow it. If that is a local address, it asks again.
+- **Screenshots check every frame.** zenbridge now asks the browser for the
+  tab's full frame list before and after the capture, so a frame hidden in a
+  shadow root, nested deeply or added at the last moment can't slip into the
+  image. In go-anywhere mode it asks before showing frames from sites you
+  haven't allowed. This needs the new **webNavigation** permission, so the
+  browser asks you to accept it when the add-on updates.
 - `inject_css` refuses custom properties and text in `content`. A screenshot is
   thrown away if the tab changes site while it is taken.
 

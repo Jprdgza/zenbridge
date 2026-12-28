@@ -12,7 +12,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "ut
 // Default: restricted mode (goAnywhere false). Pass goAnywhere: true for the shipped config.
 // confirm: how "you" answer zenbridge's Allow window: "allow", "deny", or "ignore" (never answer).
 function load({ grant = true, page = {}, hasPermission = true, goAnywhere = false, alwaysOn = false, stored = undefined, hang = [],
-  sessionStartedAt = Date.now(), confirm = "allow", dns = {}, onLoad = null, onCapture = null } = {}) {
+  sessionStartedAt = Date.now(), confirm = "allow", dns = {}, onLoad = null, onCapture = null, frames = null } = {}) {
   const self = {};  // what load() returns; onLoad and onCapture get it to act like the network or the page
   const calls = [];
   const guards = [];  // [page function, guard argument] per injection (ZB-11)
@@ -59,6 +59,7 @@ function load({ grant = true, page = {}, hasPermission = true, goAnywhere = fals
       onHeadersReceived: ev("headers"), onResponseStarted: ev("responseStarted") },
     // dns: { host: [addresses] | "fail" }; anything else resolves to a public address.
     dns: { resolve: async (h) => { calls.push(["dns", h]); if (dns[h] === "fail") throw new Error("NS_ERROR_UNKNOWN_HOST"); return { addresses: dns[h] || ["93.184.216.34"], isTRR: false }; } },
+    webNavigation: { getAllFrames: async ({ tabId }) => (frames ? frames(tabId) : [{ frameId: 0, parentFrameId: -1, url: tabs[tabId].url }]) },
     tabGroups: { update: async (gid, p) => calls.push(["tabGroups.update", gid, plain(p)]) },
     commands: { onCommand: ev("command") },
     permissions: { onAdded: ev("permAdded"), onRemoved: ev("permRemoved"), request: (p) => { calls.push(["permissions.request", plain(p.origins)]); return Promise.resolve(grant); },
@@ -1563,4 +1564,60 @@ test("ZB-03: names whose address is known (literals, localhost, a fresh answer) 
   await b.call("tab_open", { url: "http://127.0.0.1:9/" });
   await b.call("tab_open", { url: "https://8.8.8.8/" });
   assert.deepStrictEqual(b.asked.map((a) => "unresolved" in a), [false, false]);
+});
+
+// ------------------------------------------------------------ ZB-05: screenshots and frames
+const PAGE4 = { frameId: 0, parentFrameId: -1, url: "https://forum.example/" };
+const frame = (frameId, url, parentFrameId = 0) => ({ frameId, parentFrameId, url });
+test("ZB-05: a tab limited to its sites gives no screenshot with any foreign frame, however deep or hidden in a shadow root", async () => {
+  const nested = [PAGE4, frame(1, "about:srcdoc"), frame(2, "about:blank", 1), frame(3, "https://forum.example/x", 2), frame(4, "about:blank", 3), frame(5, "https://bank.example/", 4)];
+  for (const [what, frames] of Object.entries({
+    "in a shadow root (only the browser's own frame list sees it)": [PAGE4, frame(7, "https://bank.example/")],
+    "5 deep": nested, "a data: page": [PAGE4, frame(1, "data:text/html,hi")], "another extension's": [PAGE4, frame(1, "moz-extension://x/y.html")] })) {
+    const b = load({ page: everyOp, frames: () => frames });
+    b.tabs[4] = { url: "https://forum.example/", title: "Forum", windowId: 1 };
+    await b.click(4);
+    const r = await b.call("screenshot", { tabId: 4 });
+    assert.strictEqual(r.error && r.error.code, "REFUSED", what);
+    assert.ok(!b.calls.some((c) => c[0] === "capture"), what);
+    assert.strictEqual(b.asked.length, 0, what);
+  }
+  const own = load({ page: everyOp, frames: () => nested.slice(0, 5).concat(frame(8, "blob:https://forum.example/123")) });
+  own.tabs[4] = { url: "https://forum.example/", title: "Forum", windowId: 1 };
+  await own.click(4);
+  assert.ok((await own.call("screenshot", { tabId: 4 })).ok, "the page's own frames are fine");
+});
+
+test("ZB-05: a frame that appears between the two checks: the image is thrown away, in both modes", async () => {
+  for (const goAnywhere of [false, true]) {
+    let shot = false;
+    const b = load({ goAnywhere, page: everyOp, onCapture: () => { shot = true; }, frames: () => (shot ? [PAGE4, frame(9, "https://bank.example/")] : [PAGE4]) });
+    b.tabs[4] = { url: "https://forum.example/", title: "Forum", windowId: 1 };
+    await b.click(4);
+    const r = await b.call("screenshot", { tabId: 4 });
+    assert.strictEqual(r.error && r.error.code, "REFUSED");
+    assert.ok(b.calls.some((c) => c[0] === "capture"));
+    assert.ok(!JSON.stringify(r).includes("QUJD"));
+  }
+});
+
+test("ZB-05: go-anywhere: a localhost frame in a public page is a crossing; other new frame sites ask too, in one window", async () => {
+  const frames = () => [PAGE4, frame(1, "http://localhost:8080/admin"), frame(2, "https://ads.example/x")];
+  const no = await mailAndForum({ confirm: "deny", frames });
+  const r = await no.call("screenshot", { tabId: 4 });
+  assert.strictEqual(r.error && r.error.code, "REFUSED");
+  assert.deepStrictEqual(no.asked, [{ kind: "frames", origin: "https://forum.example", frames: ["http://localhost:8080", "https://ads.example"], moreFrames: 0, localFrames: true }]);
+  assert.ok(!no.calls.some((c) => c[0] === "capture"));
+  const yes = await mailAndForum({ confirm: "allow", frames });
+  assert.ok((await yes.call("screenshot", { tabId: 4 })).ok);
+  assert.ok((await yes.call("screenshot", { tabId: 4 })).ok);
+  assert.strictEqual(yes.asked.length, 1, "once");
+  assert.strictEqual(vm.runInContext(`sites.approved.has("https://ads.example")`, yes.ctx), false, "seeing a frame is not leave to go there");
+  assert.ok((await yes.call("type", { tabId: 3, text: "abc" })).ok);
+  assert.deepStrictEqual(yes.asked.at(-1).from.sort(), ["http://localhost:8080", "https://ads.example", "https://forum.example"], "frames were read");
+});
+
+test("ZB-05: if the browser can't list the frames, there is no screenshot", async () => {
+  const b = await mailAndForum({ frames: () => null });
+  assert.strictEqual((await b.call("screenshot", { tabId: 4 })).error.code, "REFUSED");
 });
