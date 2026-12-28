@@ -1,0 +1,8 @@
+[
+  {"id": "GHSA-42h4-gpjh-8xhf", "package": "domutils", "expires": "2027-03-31", "reason": "CPU use on hostile HTML. addons-linter only parses this repository's own pages, and domutils 4 breaks its cheerio."},
+  {"id": "GHSA-67qx-9g9r-35qr", "package": "domutils", "expires": "2027-03-31", "reason": "getFeed() on hostile feeds, never called here. domutils 4 breaks addons-linter's cheerio."},
+  {"id": "GHSA-5pwf-qwq7-cwxj", "package": "domutils", "expires": "2027-03-31", "reason": "Stack overflow on deeply nested HTML. The linter only parses this repository's own pages."},
+  {"id": "GHSA-f3vc-4w2g-4762", "package": "domutils", "expires": "2027-03-31", "reason": "Stack overflow on deeply nested HTML. The linter only parses this repository's own pages."},
+  {"id": "GHSA-pvqx-4ghw-x6gp", "package": "domutils", "expires": "2027-03-31", "reason": "Quadratic time on deeply nested HTML. The linter only parses this repository's own pages."},
+  {"id": "GHSA-qx47-vpjg-465w", "package": "domutils", "expires": "2027-03-31", "reason": "Quadratic time on deeply nested HTML. The linter only parses this repository's own pages."}
+]

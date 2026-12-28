@@ -1,4 +1,6 @@
 """ZB-13: the release workflow holds the AMO signing keys, so nothing it runs may move under it."""
+import datetime
+import importlib.util
 import json
 import os
 import re
@@ -67,13 +69,36 @@ class Workflows(unittest.TestCase):
     def test_ci_audits_the_build_tools(self):
         """Finding 7: the web-ext tree the signing job uses is audited on every CI run (release runs CI first)."""
         ci = read(os.path.join(WF, "ci.yml"))
-        self.assertRegex(ci, r"(?m)^\s+run: npm audit --package-lock-only --audit-level=(high|moderate|low)\s*$")
+        self.assertRegex(ci, r"(?m)^\s+run: python3 tools/audit.py\s*$")
         self.assertIn("workflow_call", ci, "release.yml reuses CI, so the audit gates releases")
         self.assertIn("uses: ./.github/workflows/ci.yml", read(os.path.join(WF, "release.yml")))
 
+    def test_released_file_gets_build_provenance_with_the_smallest_permissions(self):
+        """ZB-13: the attestation job has the OIDC token and nothing else: no AMO keys, no write access to the code."""
+        release = read(os.path.join(WF, "release.yml"))
+        job = release[release.index("\n  attest:"):release.index("\n  # The install page")]
+        self.assertRegex(job, r"uses: actions/attest-build-provenance@[0-9a-f]{40}  # v\d")
+        perms = re.search(r"permissions:\n((?:      \S.*\n)+)", job).group(1)
+        self.assertEqual(sorted(x.strip() for x in perms.splitlines()), ["attestations: write", "id-token: write"])
+        self.assertNotIn("secrets.", job)
+        self.assertIn("subject-digest: sha256:${{ needs.sign.outputs.sha256 }}", job)
+        self.assertEqual(release.count("attestations: write"), 1)
+        sign = release[release.index("\n  sign:"):release.index("\n  attest:")]
+        self.assertNotIn("id-token", sign)
+        self.assertIn('sha256sum "$FILE"', sign)
+
+    def test_readme_installs_from_the_release_tag_and_signs_with_the_pinned_tool(self):
+        text = read(os.path.join(ROOT, "README.md"))
+        version = json.loads(read(os.path.join(ROOT, "extension", "manifest.json")))["version"]
+        self.assertIn(f"git clone --branch v{version} ", text)
+        self.assertNotIn("npx", text)
+        self.assertIn("npm ci --ignore-scripts", text)
+        self.assertIn("read -rs WEB_EXT_API_SECRET", text)
+        self.assertNotRegex(text, r"WEB_EXT_API_(KEY|SECRET)=")
+
     def test_lint_never_runs_next_to_the_signing_keys(self):
         release = read(os.path.join(WF, "release.yml"))
-        sign = release[release.index("\n  sign:"):release.index("\n  pages:")]
+        sign = release[release.index("\n  sign:"):release.index("\n  attest:")]
         self.assertIn("secrets.AMO_API_KEY", sign)
         self.assertNotIn("web-ext lint", sign)
         self.assertNotIn("npm run lint", sign)
@@ -122,6 +147,45 @@ class Workflows(unittest.TestCase):
         self.assertRegex(text, r"(?m)^permissions:\n  contents: read")
         self.assertIn("name: release", text)
         self.assertIn("--verify-tag", text)
+
+
+class Audit(unittest.TestCase):
+    """tools/audit.py: named exceptions with a reason and an end date; everything else fails (ZB-13)."""
+
+    def setUp(self):
+        path = os.path.join(ROOT, "tools", "audit.py")
+        if not os.path.exists(path):
+            self.skipTest("no audit script in this checkout")
+        spec = importlib.util.spec_from_file_location("zb_audit", path)
+        self.a = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.a)
+
+    def report(self, *ids, severity="high"):
+        return {"vulnerabilities": {"x": {"via": [{"name": "x", "severity": severity, "title": "t", "url": f"https://github.com/advisories/{i}"} for i in ids]},
+                                    "y": {"via": ["x"]}}}
+
+    def test_only_named_unexpired_advisories_pass(self):
+        one, two = "GHSA-aaaa-bbbb-cccc", "GHSA-dddd-eeee-ffff"
+        allow = [{"id": one, "package": "x", "reason": "why", "expires": "2027-01-31"}]
+        day = datetime.date(2027, 1, 31)
+        found = self.a.advisories(self.report(one))
+        self.assertEqual(self.a.problems(found, allow, day), [])
+        self.assertIn("ran out", self.a.problems(found, allow, day + datetime.timedelta(days=1))[0])
+        self.assertIn(two, self.a.problems(self.a.advisories(self.report(one, two, severity="low")), allow, day)[0])
+        self.assertEqual(self.a.problems({}, allow, day), [])
+        for bad in ({"reason": ""}, {"expires": "someday"}):
+            self.assertTrue(self.a.problems(found, [{**allow[0], **bad}], day))
+
+    def test_a_failed_audit_is_not_a_pass(self):
+        for r in ({}, [], None, {"error": {"code": "ENETUNREACH"}}, {"vulnerabilities": {"y": {"via": ["gone"]}}}):
+            with self.assertRaises(ValueError):
+                self.a.advisories(r)
+
+    def test_the_real_exceptions_are_complete_and_short_lived(self):
+        for e in json.loads(read(os.path.join(ROOT, "tools", "audit_allow.json"))):
+            self.assertRegex(e["id"], r"^GHSA(-[0-9a-z]{4}){3}$")
+            self.assertGreater(len(e["reason"]), 20)
+            self.assertLess(datetime.date.fromisoformat(e["expires"]), datetime.date.today() + datetime.timedelta(days=200))
 
 
 if __name__ == "__main__":

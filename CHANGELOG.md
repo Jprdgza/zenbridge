@@ -28,6 +28,10 @@ Fixes from a second security review.
   image. In go-anywhere mode it asks before showing frames from sites you
   haven't allowed. This needs the new **webNavigation** permission, so the
   browser asks you to accept it when the add-on updates.
+- **Releases can be verified.** Each released file now has build provenance:
+  `gh attestation verify <file> --repo Jprdgza/zenbridge`. The build tools'
+  known advisories are patched, or named with a reason and an end date in
+  `tools/audit_allow.json`; anything else stops a release.
 - `inject_css` refuses custom properties and text in `content`. A screenshot is
   thrown away if the tab changes site while it is taken.
 

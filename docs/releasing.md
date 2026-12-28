@@ -21,8 +21,8 @@ gh secret set AMO_API_SECRET --env release
 
 ## Each release
 
-1. Bump `version` in `extension/manifest.json` and the `serverInfo` version in
-   `server/zenbridge_mcp.py`.
+1. Bump `version` in `extension/manifest.json`, the `serverInfo` version in
+   `server/zenbridge_mcp.py` and the tag in the README's `git clone` command.
 2. Add a `## [x.y.z] - date` section to `CHANGELOG.md`.
 3. Commit, then tag and push:
 
@@ -46,11 +46,17 @@ The release job can hold the AMO signing key, so nothing it runs may change unde
   `npm ci --ignore-scripts`. Run it locally the same way:
 
   ```bash
-  npm ci --ignore-scripts && npm audit --package-lock-only --audit-level=high && npm run lint
+  npm ci --ignore-scripts && python3 tools/audit.py && npm run lint
   ```
+
+  `tools/audit.py` fails on any advisory that `tools/audit_allow.json` doesn't name with a
+  reason and an expiry date. Prefer a patched version (`overrides` in `package.json`) over an
+  exception, and when one runs out, look again before extending it.
 
   CI runs the same audit, and `web-ext lint` runs in CI's own job, never in the signing job.
 
+- Every released file gets build provenance (`actions/attest-build-provenance`), made in its own
+  job that has no AMO keys. `gh attestation verify <file> --repo Jprdgza/zenbridge` checks it.
 - Checkouts don't keep the GitHub token (`persist-credentials: false`).
 - `tests/test_workflows.py` fails if any of this regresses.
 

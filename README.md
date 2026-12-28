@@ -76,7 +76,12 @@ Requirements:
 1. **Install the add-on.** Click **Install** at the top of this page to get the
    `.xpi` from the [latest release](https://github.com/Jprdgza/zenbridge/releases/latest),
    then drag it onto `about:addons`. Zen and Firefox only install signed builds;
-   the release notes say whether a build is signed.
+   the release notes say whether a build is signed. To check that a file really
+   was built by this repository's release workflow (1.5.6 and later):
+
+   ```bash
+   gh attestation verify zenbridge-*.xpi --repo Jprdgza/zenbridge
+   ```
 
    To build your own instead, sign it as an unlisted add-on with your own
    [AMO API key](https://addons.mozilla.org/developers/addon/api/key/). An add-on ID
@@ -84,14 +89,26 @@ Requirements:
    `extension/manifest.json`, `host/zenbridge_host.py`, `install.sh`, `uninstall.sh`
    and `tests/` first.
 
+   Install the pinned build tool, then type the key and the secret when it waits
+   for them (nothing is shown, and neither ends up in your shell history):
+
    ```bash
-   WEB_EXT_API_KEY='user:...' WEB_EXT_API_SECRET='...' npx web-ext@8 sign --channel=unlisted --source-dir extension --artifacts-dir web-ext-artifacts
+   npm ci --ignore-scripts
    ```
 
-2. **Install the companion app and register the MCP server.**
+   ```bash
+   read -rs WEB_EXT_API_KEY
+   read -rs WEB_EXT_API_SECRET
+   export WEB_EXT_API_KEY WEB_EXT_API_SECRET
+   ./node_modules/.bin/web-ext sign --channel=unlisted --source-dir extension --artifacts-dir web-ext-artifacts
+   unset WEB_EXT_API_KEY WEB_EXT_API_SECRET
+   ```
+
+2. **Install the companion app and register the MCP server.** Clone the tag of
+   the release you installed, not `main`, so both halves match:
 
    ```bash
-   git clone https://github.com/Jprdgza/zenbridge.git
+   git clone --branch v1.5.5 --depth 1 https://github.com/Jprdgza/zenbridge.git
    ```
 
    ```bash
