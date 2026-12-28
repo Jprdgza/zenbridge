@@ -408,3 +408,26 @@ test("ZB-06: popovers are watched from window, ahead of the page's document list
   await settle();
   assert.strictEqual(p.doc.topLayer.at(-1), p.host());
 });
+
+// ---------------------------------------------------------------- ZB-14: form_input on ordinary fields, through the real zbPage
+test("ZB-14: form_input sets an ordinary text input and a textarea, also inside a same-origin frame's window", () => {
+  for (const tag of ["input", "textarea"]) {
+    for (const own of [false, true]) {
+      const p = fakePage();
+      const fired = [];
+      class Field { set value(v) { this.v = `native:${v}`; } get value() { return String(this.v || "").replace(/^native:/, ""); } }
+      const view = { HTMLInputElement: Field, HTMLTextAreaElement: Field };
+      if (!own) Object.assign(p.ctx, view);
+      const el = Object.assign(new Field(), { localName: tag, tagName: tag.toUpperCase(), type: tag === "input" ? "text" : "textarea", isConnected: true,
+        ownerDocument: { defaultView: own ? view : p.ctx }, getAttribute: (n) => (n === "name" ? "city" : null), focus() { fired.push("focus"); },
+        getBoundingClientRect: () => ({ left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 }), dispatchEvent: (e) => { fired.push(e.type); return true; } });
+      p.document.querySelector = (s) => (s === "#city" ? el : null);
+      p.ctx.Event = class { constructor(type) { this.type = type; } };
+      p.ctx.WeakRef = WeakRef;
+      const r = p.ctx.zbPage({ op: "form", selector: "#city", value: "Oslo" }, O);
+      assert.deepStrictEqual({ ...r }, { ok: true, tag, kind: "text", applied: true });
+      assert.strictEqual(el.v, "native:Oslo");
+      assert.deepStrictEqual(fired, ["focus", "input", "change"]);
+    }
+  }
+});

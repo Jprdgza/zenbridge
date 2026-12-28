@@ -4,6 +4,7 @@ import stat
 import threading
 import time
 import unittest
+from unittest import mock
 
 from helpers import rid, short_tmpdir
 import zbcore
@@ -159,6 +160,35 @@ class PeerTest(unittest.TestCase):
         c = self.connect()
         c.sendall(zbcore.encode_frame({"v": 1, "id": rid(), "tool": "x", "args": {}}))
         self.assertEqual(zbcore.read_frame(c.recv)["error"]["code"], "INVALID")
+
+    def test_a_client_that_never_finishes_a_frame_is_dropped(self):
+        """ZB-15: one client is served at a time, so a silent or trickling one must not keep the place."""
+        frame = zbcore.encode_frame({"v": 1, "id": rid(), "tool": "x", "args": {}})
+        with mock.patch.object(zh, "CLIENT_FRAME_SECONDS", 0.4, create=True):
+            host = self.start_host()
+            for how in ("silent", "trickling", "idle after a call"):
+                c, t0, answered = self.connect(), time.monotonic(), None
+                if how == "trickling":  # a byte now and then doesn't buy more time
+                    try:
+                        for i in range(len(frame) - 1):
+                            c.sendall(frame[i:i + 1])
+                            time.sleep(0.1)
+                    except OSError:
+                        pass
+                elif how != "silent":
+                    c.sendall(frame)
+                    answered = zbcore.read_frame(c.recv)["error"]["code"]
+                try:
+                    self.assertEqual(c.recv(10), b"", how)
+                except ConnectionError:
+                    pass
+                self.assertLess(time.monotonic() - t0, 3, how)
+                self.assertEqual(answered, None if how != "idle after a call" else "INVALID")
+                for _ in range(200):
+                    if host.client is None:
+                        break
+                    time.sleep(0.01)
+                self.assertIsNone(host.client, how)
 
     def test_garbage_frame_closes_connection(self):
         self.start_host()

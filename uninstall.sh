@@ -53,7 +53,7 @@ case "$(uname -s)" in
 esac
 if [ -f "$CLAUDE_CFG" ] && command -v python3 >/dev/null 2>&1; then
   python3 -I - "$CLAUDE_CFG" <<'PY' || echo "   could not edit $CLAUDE_CFG; remove mcpServers.zenbridge yourself"
-import json, os, sys
+import json, os, sys, tempfile
 path = sys.argv[1]
 with open(path) as f:
     cfg = json.load(f)
@@ -63,8 +63,7 @@ if not (isinstance(entry, dict) and any(str(a).endswith("zenbridge_mcp.py") for 
     print(f"   none: no zenbridge entry in {path}")
     sys.exit(0)
 del servers["zenbridge"]
-tmp = path + ".zenbridge-tmp"
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+fd, tmp = tempfile.mkstemp(prefix=".zenbridge-", dir=os.path.dirname(path))
 with os.fdopen(fd, "w") as f:
     json.dump(cfg, f, indent=2)
     f.write("\n")

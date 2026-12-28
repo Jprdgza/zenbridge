@@ -408,3 +408,12 @@ test("ZB-09: more names for sensitive fields, in every copy of the rule", () => 
   }
   for (const l of ["Sort by", "Taxidermy", "Kartenansicht", "Client name", "Private note"]) assert.strictEqual(L.zbIsSensitiveField("input", "text", "", l), false, l);
 });
+
+test("ZB-15: a trailing dot doesn't get past the add-on store refusal", () => {
+  for (const h of ["addons.mozilla.org.", "addons.mozilla.org..", "ADDONS.mozilla.org."]) {
+    assert.ok(!L.zbArmable(`https://${h}/x`), h);
+    assert.ok(!L.zbInScope(new Set(["*"]), `https://${h.toLowerCase()}`), h);
+    assert.ok(!L.zbOpenAllowed(`https://${h.toLowerCase()}`, ["*"], [new Set(["*"])]), h);
+  }
+  assert.ok(L.zbArmable("https://example.com./x"));
+});

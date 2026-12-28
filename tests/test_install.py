@@ -111,6 +111,30 @@ class InstallTest(unittest.TestCase):
         self.assertIn("removed " + os.path.join(os.path.realpath(self.root), "host", "launcher.local.sh"), out)
         self.assertFalse(os.path.exists(local))
 
+    def test_temp_files_have_unguessable_names(self):
+        """ZB-15: a link planted under the old, fixed temp names must not be written through."""
+        victim = os.path.join(self.home, "victim.txt")
+        with open(victim, "w") as f:
+            f.write("mine")
+        with open(self.cfg, "w") as f:
+            json.dump({"mcpServers": {}}, f)
+        planted = [os.path.join(self.root, "host", "launcher.local.sh.tmp"), self.cfg + ".zenbridge-tmp"] + [m + ".tmp" for m in self.manifests()]
+        for p in planted:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            os.symlink(victim, p)
+        self.run_script("install.sh", "--global")
+        self.run_script("install.sh")
+        self.run_script("install.sh", "--global")
+        self.assertEqual(os.stat(self.manifests()[0]).st_mode & 0o777, 0o644)
+        self.run_script("uninstall.sh")
+        with open(victim) as f:
+            self.assertEqual(f.read(), "mine")
+        left = [n for d in (self.cfg_dir, os.path.join(self.root, "host"), os.path.dirname(self.manifests()[0])) for n in os.listdir(d) if n.startswith(".zenbridge-")]
+        self.assertEqual(left, [], "no temp files left behind")
+        for name in ("install.sh", "uninstall.sh"):
+            with open(os.path.join(ROOT, name)) as f:
+                self.assertNotIn("O_TRUNC", f.read())
+
     def test_unsafe_python_or_root_paths_refused(self):
         for bad in ['/usr/bin/python3"; touch /tmp/zbpwn; "', "/usr/bin/$(id)", "/usr/bin/py`id`", "/usr/bin/py\nthon"]:
             env = {**self.env, "PYTHON": bad}

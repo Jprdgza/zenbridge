@@ -53,6 +53,13 @@ Fixes from a second security review.
   the masked URL. More field names count as sensitive (German and Spanish
   passwords, private keys, sort codes, passports, tax IDs). The README now says
   that screenshots show whatever is visible, sensitive fields included.
+- `form_input` works on text boxes again: it failed on every one of them.
+- Uploads are checked for private keys all the way through, not just the first
+  64 KB, and more names are refused (`*password*`, `*.env`, `env.*`,
+  `wallet.dat`, copies of `logins.json`, SQLite side files of the cookie store).
+- The companion app drops a client that sends no complete request in 10 seconds.
+  The install scripts use temp files with unguessable names. The add-on store
+  stays off limits when written with a trailing dot.
 - **Releases can be verified.** Each released file now has build provenance:
   `gh attestation verify <file> --repo Jprdgza/zenbridge`. The build tools'
   known advisories are patched, or named with a reason and an end date in

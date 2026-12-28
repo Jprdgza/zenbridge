@@ -13,6 +13,7 @@ import socket
 import stat
 import sys
 import threading
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common"))
 import zbcore  # noqa: E402
@@ -96,6 +97,10 @@ def _bind_locked(path):
 
 
 LOG_MAX_BYTES = 5 * 1024 * 1024  # then actions.jsonl -> actions.jsonl.1 (one old file kept)
+# One client is served at a time, so one that connects and stays silent, or trickles bytes, is dropped (ZB-15). The MCP
+# server connects per call and sends its request at once.
+CLIENT_FRAME_SECONDS = 10
+CLIENT_SEND_SECONDS = 30
 REDACTED_ARGS = ("text", "css", "keys", "value", "data")  # typed, filled, injected or uploaded: only the length is logged
 
 
@@ -231,12 +236,21 @@ class Host:
     def serve_client(self, conn):
         try:
             while True:
+                deadline = time.monotonic() + CLIENT_FRAME_SECONDS
+
+                def recv(n):
+                    conn.settimeout(max(0.001, deadline - time.monotonic()))
+                    return conn.recv(n)
                 try:
-                    req = zbcore.read_frame(conn.recv)
+                    req = zbcore.read_frame(recv)
+                except TimeoutError:
+                    self.log.write(None, None, "refused", reason=f"client sent no complete request in {CLIENT_FRAME_SECONDS} s; dropped")
+                    return
                 except zbcore.FrameError as e:
                     self.log.write(None, None, "invalid", reason=f"socket frame: {e}")
                     conn.sendall(zbcore.encode_frame(zbcore.error(NO_ID, "INVALID", str(e))))
                     return
+                conn.settimeout(CLIENT_SEND_SECONDS)  # for the answer; the request itself has its own timeout
                 if req is None:
                     return
                 try:

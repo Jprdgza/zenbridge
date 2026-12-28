@@ -2,6 +2,8 @@
 // Browser-free logic, importable by node tests. No browser.* calls here.
 
 const ZB_REFUSED_HOSTS = ["addons.mozilla.org", "addons.allizom.org", "addons-dev.allizom.org"];
+// "addons.mozilla.org." (with a trailing dot) is the same site (ZB-15).
+const zbRefusedHost = (url) => ZB_REFUSED_HOSTS.includes(new URL(url).hostname.replace(/\.+$/, ""));
 
 // "https://example.com:8443" for http(s) URLs; null for anything else or garbage.
 function zbOriginOf(url) {
@@ -16,12 +18,12 @@ function zbOriginOf(url) {
 function zbArmable(url) {
   const origin = zbOriginOf(url);
   if (!origin) return false;
-  return !ZB_REFUSED_HOSTS.includes(new URL(url).hostname);
+  return !zbRefusedHost(url);
 }
 
 // Scope entries are exact origins, or "scheme://host:*" for any port.
 function zbEntryMatches(entry, origin) {
-  if (entry === "*") return !ZB_REFUSED_HOSTS.includes(new URL(origin).hostname);  // go-anywhere: any http(s) origin but the add-on store
+  if (entry === "*") return !zbRefusedHost(origin);  // go-anywhere: any http(s) origin but the add-on store
   if (entry === origin) return true;
   if (!entry.endsWith(":*")) return false;
   const base = entry.slice(0, -2);
@@ -249,7 +251,7 @@ function zbNewScope(origin, config) {
 // tab_open may only target `openable` (the allowlist while Claude is on, ["*"] in go-anywhere mode, else
 // nothing) or an origin some armed tab already has in scope.
 function zbOpenAllowed(origin, openable, scopes) {
-  if (!origin || ZB_REFUSED_HOSTS.includes(new URL(origin).hostname)) return false;
+  if (!origin || zbRefusedHost(origin)) return false;
   if (zbInScope(openable, origin)) return true;
   for (const s of scopes) if (zbInScope(s, origin)) return true;
   return false;

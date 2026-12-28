@@ -52,6 +52,15 @@
       const t = zbType({ selector: `#${id}`, text: "x" }, O);
       check(`ordinary field #${id} can be typed into`, t.ok === true);
     }
+    // ZB-14: form_input on ordinary fields, for real
+    const area = document.createElement("textarea"); area.id = "area"; area.name = "message"; document.getElementById("f").appendChild(area);
+    for (const [id, v] of [["search", "rain"], ["name", "Grace"], ["area", "two\nlines"]]) {
+      let events = "";
+      const el = document.getElementById(id);
+      for (const t of ["input", "change"]) el.addEventListener(t, () => { events += t + " "; }, { once: true });
+      const f = zbPage({ op: "form", selector: `#${id}`, value: v }, O);
+      check(`form_input sets #${id}`, f.ok === true && f.applied === true && el.value === v && events === "input change ");
+    }
   } catch (e) { out.push("FAIL exception " + e); }
   document.getElementById("out").textContent = out.join("\n");
   document.title = out.every((l) => !l.startsWith("FAIL")) ? "ALLPASS" : "FAILED";

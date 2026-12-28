@@ -44,7 +44,8 @@ HOME = os.path.expanduser("~")
 UPLOAD_DEFAULT_DIRS = [os.path.join(HOME, "Downloads"), os.path.join(HOME, "Desktop")]
 # Never uploaded, even inside an allowed folder. /etc, /tmp and /var resolve into /private on macOS.
 UPLOAD_FORBIDDEN_DIRS = [os.path.join(HOME, "Library"), "/private", "/System", "/Library", "/var", "/etc"]
-UPLOAD_FORBIDDEN_NAMES = {"key4.db", "logins.json", "cookies.sqlite", "login data", "cookies"}
+UPLOAD_FORBIDDEN_NAMES = {"key4.db", "cookies.sqlite", "login data", "cookies", "wallet.dat"}
+UPLOAD_FORBIDDEN_PATTERN = re.compile(r"^logins.*\.json|^cookies\.sqlite-")  # backups and SQLite side files too
 UPLOAD_FORBIDDEN_SUFFIXES = (".keychain-db", ".keychain")
 # Names that look like keys, credentials or infrastructure state, matched on the resolved file name in any letter case.
 # Finding 4: a file that appeared or changed in the last 10 minutes (a fresh copy, a hard link, a rename into
@@ -55,7 +56,7 @@ UPLOAD_FRESH_SECONDS = 600
 UPLOAD_SECRET_CONTENT = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|-----BEGIN OPENSSH PRIVATE KEY-----|PuTTY-User-Key-File-")
 UPLOAD_SECRET_NAME = re.compile(
     r"\.(pem|key|p12|pfx|jks|keystore|kdbx|ovpn|ppk|mobileprovision|tfstate|tfstate\.backup)$"
-    r"|^id_(rsa|dsa|ecdsa|ed25519)|credential|secret|^service-account.*\.json$", re.I)
+    r"|^id_(rsa|dsa|ecdsa|ed25519)|credential|secret|password|^env\.|\.env$|^service-account.*\.json$", re.I)
 
 
 def tool_definitions():
@@ -148,7 +149,7 @@ def read_upload(path):
         raise ValueError("hidden files and folders (like ~/.ssh) can't be uploaded")
     name = os.path.basename(real)
     low = name.lower()
-    if low in UPLOAD_FORBIDDEN_NAMES or low.endswith(UPLOAD_FORBIDDEN_SUFFIXES):
+    if low in UPLOAD_FORBIDDEN_NAMES or low.endswith(UPLOAD_FORBIDDEN_SUFFIXES) or UPLOAD_FORBIDDEN_PATTERN.search(low):
         raise ValueError("browser password, cookie and keychain files can't be uploaded")
     if UPLOAD_SECRET_NAME.search(name):
         raise ValueError("files that look like keys, credentials or secrets (.pem, id_rsa, *credential*, ...) can't be uploaded")
@@ -185,7 +186,7 @@ def read_upload(path):
                              "copy a private file there and send it straight out. Try again in 10 minutes, or the user "
                              "can list the folder in ZENBRIDGE_UPLOAD_DIRS")
         data = f.read(UPLOAD_MAX_BYTES + 1)
-    if UPLOAD_SECRET_CONTENT.search(data[:65536]):
+    if UPLOAD_SECRET_CONTENT.search(data):
         raise ValueError("this file contains a private key, which can't be uploaded")
     meta = {"modified": int(min(max(now.st_mtime, 0), 4102444800)), "detected": detect_type(data[:64])}
     return name[:255], data, meta

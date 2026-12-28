@@ -300,7 +300,7 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
   (`:`-separated), e.g. `claude mcp add -e ZENBRIDGE_UPLOAD_DIRS=/path/to/project ...`.
   Hidden files, `~/Library`, `/private`, `/System`, `/Library`, `/var`, browser
   password, cookie and keychain files, and names that look like keys or
-  credentials (`*.pem`, `*.key`, `*.p12`, `*.kdbx`, `*.tfstate`, `id_rsa`,
+  credentials (`*password*`, `*.env`, `env.*`, `*.pem`, `*.key`, `*.p12`, `*.kdbx`, `*.tfstate`, `id_rsa`,
   `id_ed25519`, `*credential*`, `*secret*`, `service-account*.json`, ...) are
   always refused, as are files that contain a private key, and hard-linked
   files. A file created, changed or moved into `~/Downloads` or `~/Desktop` in

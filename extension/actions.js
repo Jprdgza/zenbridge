@@ -1014,6 +1014,7 @@ function zbPage(a, expectedOrigin, guard) {
       if (tag === "input" || tag === "textarea") {
         if (type === "file") throw fail("INVALID", "use file_upload for file inputs");
         if (checkable) throw fail("INVALID", "use checked: true or false for checkboxes and radio buttons");
+        const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
         const proto = tag === "input" ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
         if (typeof el.focus === "function") el.focus({ preventScroll: true });
         Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);

@@ -149,7 +149,7 @@ class UploadTest(unittest.TestCase):
         secret = ["credentials.json", "service-account.json", "Service-Account-prod.JSON", "prod.pem", "server.KEY",
                   "cert.p12", "cert.pfx", "keystore.jks", "release.keystore", "vault.kdbx", "office.ovpn", "putty.ppk",
                   "terraform.tfstate", "terraform.tfstate.backup", "id_rsa", "id_ed25519", "ID_ECDSA.pub", "id_dsa",
-                  "aws_credentials", "client_secret_123.json", "my-SECRETS.txt", "App.mobileprovision"]
+                  "aws_credentials", "env.production", "ENV.local", "prod.env", "my-Passwords.csv", "password.txt", "client_secret_123.json", "my-SECRETS.txt", "App.mobileprovision"]
         for name in secret:
             path = self.file(name, b"x")
             with self.assertRaisesRegex(ValueError, "keys, credentials or secrets", msg=name):
@@ -157,7 +157,7 @@ class UploadTest(unittest.TestCase):
             b = UploadBridge()
             self.assertTrue(self.call({"tabId": 1, "ref": "ref_1", "paths": [path]}, b).get("isError"), name)
             self.assertEqual(b.calls, [], name)
-        for name in ("resume.pdf", "photo.png", "keynote.key.pdf", "identity.txt", "pemberton.docx", "account.json"):
+        for name in ("resume.pdf", "photo.png", "keynote.key.pdf", "identity.txt", "pemberton.docx", "account.json", "environment.txt", "wallet.png", "envoy.pdf"):
             self.assertEqual(mcp.read_upload(self.file(name, b"x"))[0], name)
 
     def test_secret_name_checked_on_the_resolved_file(self):
@@ -168,7 +168,7 @@ class UploadTest(unittest.TestCase):
             mcp.read_upload(link)
 
     def test_credential_files_refused_even_in_allowed_folders(self):
-        for name in ("logins.json", "key4.db", "cookies.sqlite", "Login Data", "Cookies", "COOKIES", "login.keychain-db"):
+        for name in ("logins.json", "logins-backup.json", "Logins.json.bak", "wallet.dat", "cookies.sqlite-wal", "cookies.sqlite-shm", "key4.db", "cookies.sqlite", "Login Data", "Cookies", "COOKIES", "login.keychain-db"):
             path = self.file(name, b"x")
             with self.assertRaisesRegex(ValueError, "password, cookie and keychain", msg=name):
                 mcp.read_upload(path)
@@ -256,6 +256,9 @@ class UploadTest(unittest.TestCase):
                      b"-----BEGIN EC PRIVATE KEY-----", b"PuTTY-User-Key-File-3: ssh-ed25519"):
             with self.assertRaisesRegex(ValueError, "private key"):
                 mcp.read_upload(self.file("holiday-photo.txt", body))
+        for pad in (70000, 3000000):  # ZB-15: anywhere in the file, not just the first 64 KB
+            with self.assertRaisesRegex(ValueError, "private key"):
+                mcp.read_upload(self.file("notes.txt", b"a line\n" * (pad // 7) + b"-----BEGIN PRIVATE KEY-----\nabc"))
         self.assertEqual(mcp.read_upload(self.file("cert.txt", b"-----BEGIN CERTIFICATE-----"))[0], "cert.txt")
 
     def test_detect_type(self):
