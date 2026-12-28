@@ -55,7 +55,8 @@ numbers, expiry and security codes, PINs, bank and account numbers, recovery
 codes, API keys, secrets, tokens, SSNs; best effort, recognised by field type,
 name and label), upload a file without your OK, upload files from anywhere but
 `~/Downloads`, `~/Desktop` and folders you list, or inject CSS that loads
-anything (`url()`, `@import`, ...), since that could leak page data.
+anything (`url()`, `@import`, ...), sets custom properties or puts text in
+`content`, since that could leak data.
 
 While Claude works in a tab you'll see a soft purple glow, a "Claude is working
 in this tab" label, and a cursor that moves to whatever it clicks, types into
@@ -139,12 +140,18 @@ Requirements:
 - **zenbridge asks you** in a small window of its own before every file upload
   (it shows each file with its folder, and the site receiving them), and before
   Claude moves between public websites and local addresses like localhost or your
-  home network. It also asks the first time Claude opens a site it hasn't used
-  since you turned it on (showing the whole address), and the first time Claude
-  types, fills, presses keys or clicks on one site after reading another, since
-  that could carry what it read across. Web pages can't see or click that
-  window, only a mouse click on Allow says yes, and no answer within 60 seconds
-  counts as no.
+  home network. It also asks the first time Claude opens or uses a site you
+  haven't handed it or allowed since you turned it on (showing the whole
+  address), and the first time Claude does anything on one site that could carry
+  what it read on another: opening an address there, typing, filling, pressing
+  keys, clicking, hovering, dragging, scrolling, restyling or resizing. Links a
+  site showed on its own pages can be followed back to it without asking. Web
+  pages can't see or click that window, only a mouse click on Allow says yes,
+  and no answer within 60 seconds counts as no.
+- **To browse in a tab you handed to Claude, take it back first** (click the
+  toolbar button). While Claude has the tab, page loads to a site you haven't
+  allowed are stopped, including links you click and redirects such as a
+  sign-in page on another site. Claude is told which site was stopped.
 - **Too many actions pause Claude:** more than 600 tool calls in 10 minutes
   pauses it (the badge shows **II**) until you click the toolbar button.
 
@@ -221,11 +228,11 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
   link-local ranges, IPv4-mapped IPv6, `.local`/`.internal`/`.lan` names, names
   whose DNS answer is local, and sites served from a local address (DNS
   rebinding) all count as local.
-- The public/local check also covers going back and forward, reloads, links
-  Claude clicks and redirects: in Claude's tabs, a page load across that line
-  that you haven't allowed is cancelled before it is sent. If you browse in a
-  tab you handed to Claude and a page won't load, take the tab back (click the
-  toolbar button) first.
+- These checks also cover going back and forward, reloads, links Claude clicks
+  and redirects: in Claude's tabs, a page load to a site you haven't allowed, or
+  across the public/local line, is cancelled before it is sent. That only covers
+  the page itself: what a page loads into itself (images, scripts, frames) is up
+  to the page.
 - Pages can tell when zenbridge's overlay is showing, so a page can behave
   differently while Claude acts on it than when you look at it yourself. Don't
   rely on a page looking harmless to you.

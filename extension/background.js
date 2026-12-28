@@ -24,11 +24,34 @@ let hostStatus = "connecting";  // "connected" | "missing" (companion app not in
 // ZB-8: the kinds of site Claude has seen since Claude was last fully off ("local" = allowlist or loopback,
 // "public" = the rest), whether you armed a local tab by hand, and the origins you allowed it to cross into.
 const crossing = { touched: new Set(), handArmedLocal: false, approved: new Set() };
-// Finding 1: what Claude has seen this session, so moving data between sites is your call. seen = origins it read
-// or acted on (or you handed it), approved = origins you allowed it to open, read = origins whose content reached
-// Claude, sends = "from to" pairs you allowed it to carry data across. Cleared when Claude is turned off.
-const sites = { seen: new Set(), approved: new Set(), read: new Set(), sends: new Set() };
-const remember = (set, x) => { if (set.size > 2000) set.clear(); set.add(x); };
+// Moving data between sites is your call (finding 1, ZB-01..04). approved = origins you handed Claude or allowed it to
+// use, read = origins whose content reached Claude, sends = "from to" pairs you allowed it to carry data across.
+// Cleared when Claude is turned off.
+const sites = { approved: new Set(), read: new Set(), sends: new Set() };
+// A full set never forgets: once read or sends can't grow, zenbridge can't tell what is new, so every send asks.
+const SITES_MAX = 2000;
+let sitesFull = false;
+function remember(set, x) {
+  if (set.has(x)) return;
+  if (set.size >= SITES_MAX) { sitesFull = true; return; }
+  set.add(x);
+}
+// ZB-01: the exact addresses of links a site showed on its own pages (page origin = link origin). Following one back
+// to that site carries nothing new, so it needs no question. Kept raw here (Claude only gets redacted ones), newest
+// 1000 per site and 200 sites.
+const linksFrom = new Map();  // origin -> Set of URLs
+function rememberLink(origin, href) {
+  if (zbOriginOf(href) !== origin) return;
+  let set = linksFrom.get(origin);
+  if (!set) {
+    if (linksFrom.size >= 200) linksFrom.delete(linksFrom.keys().next().value);
+    linksFrom.set(origin, set = new Set());
+  }
+  if (set.size >= 1000) set.delete(set.values().next().value);
+  set.add(new URL(href).href);
+}
+// ZB-02: a page load zenbridge stopped in one of Claude's tabs, told to Claude on its next call there.
+const blocked = new Map();  // tabId -> the site it was going to
 // ZB-14 / R-041: a runaway or injected loop can't fire thousands of actions. More than actionCap tool calls in
 // actionCapWindowSeconds pauses Claude (every call answers PAUSED, and the companion app logs it) until you
 // click the zenbridge button. Turning Claude off clears it.
@@ -144,6 +167,9 @@ function releaseIfIdle() {
   crossing.approved.clear();
   crossing.handArmedLocal = false;
   for (const set of Object.values(sites)) set.clear();
+  sitesFull = false;
+  linksFrom.clear();
+  blocked.clear();
   browser.permissions.getAll().then((p) => {
     if (armed.size === 0 && !session && p.origins.length) return browser.permissions.remove({ origins: p.origins });
   }).catch(ignore);
@@ -238,12 +264,14 @@ function forgetTab(tabId) {
   injectedCss.delete(tabId);
   consoleTabs.delete(tabId);
   net.delete(tabId);
+  blocked.delete(tabId);
 }
 
 function disarm(tabId) {
   armed.delete(tabId);
   consoleTabs.delete(tabId);
   net.delete(tabId);
+  blocked.delete(tabId);
   clearCss(tabId);
   setBadge(tabId, undefined);
   setGrouped(tabId, false);
@@ -266,7 +294,7 @@ browser.browserAction.onClicked.addListener((tab, info) => {
   browser.permissions.request({ origins: [...new Set([zbHostPattern(origin), ...extra, "<all_urls>"])] }).then((granted) => {
     if (!granted) return;
     if (isLocal(origin)) crossing.handArmedLocal = true;
-    remember(sites.approved, origin);  // you handed it this site
+    sites.approved.add(origin);  // you handed it this site
     if (decision === "arm") { armed.set(tab.id, zbNewScope(origin, ZB_CONFIG)); setGrouped(tab.id, true); }
     else if (armed.has(tab.id)) armed.get(tab.id).add(origin);
     setBadge(tab.id, tab.url);
@@ -294,16 +322,23 @@ function onNetwork(d, error) {
     ...(error ? { error: String(error).slice(0, 200) } : {}) });
   if (rec.list.length > 500) rec.list.splice(0, rec.list.length - 500);
 }
+// The sites a tab is limited to; go-anywhere ("*") doesn't count, since there every new site is your call.
+const inOwnScope = (scope, origin) => zbInScope([...(scope || [])].filter((e) => e !== "*"), origin);
 if (browser.webRequest) {
   const all = { urls: ["<all_urls>"] };
   browser.webRequest.onBeforeRequest.addListener((d) => {
     if (d.type !== "main_frame" || !armed.has(d.tabId)) return {};
     const doc = zbOriginOf(d.url);
-    // Finding 6: a page load in one of Claude's tabs that would take it across the public/local line you haven't
-    // allowed (a link it clicked, a redirect, history, a reload) is cancelled before the request is sent. The
-    // zone comes from the name, an IP literal, or a cached DNS answer; tab_open and navigate ask first, so their
-    // loads are already allowed. Disarm the tab to browse there yourself.
-    if (doc && zbCrossingNeedsOk(doc, zoneByCache(doc) === "local", crossing)) return { cancel: true };
+    // A page load in one of Claude's tabs (a link it clicked, a redirect, history, a reload) is cancelled before the
+    // request is sent if you haven't allowed the site: it isn't one you handed over or allowed, nor one this tab is
+    // limited to (ZB-02), or it would cross the public/local line (finding 6; the zone comes from the name, an IP
+    // literal, or a cached DNS answer). tab_open and navigate ask first, so their loads are already allowed.
+    // To browse somewhere else in the tab yourself, take it back first.
+    if (doc && (!(sites.approved.has(doc) || inOwnScope(armed.get(d.tabId), doc))
+      || zbCrossingNeedsOk(doc, zoneByCache(doc) === "local", crossing))) {
+      blocked.set(d.tabId, doc);
+      return { cancel: true };
+    }
     const rec = net.get(d.tabId);  // a new site in the tab starts a fresh log
     if (!rec || rec.doc !== doc) net.set(d.tabId, { doc, list: [] });
     return {};
@@ -389,63 +424,78 @@ async function askUser(details) {
   return answer;
 }
 
-// ZB-8: before Claude reaches `origin`, ask you if that crosses between public sites and local addresses.
-// Returns the origin's zone ("local"/"public") for the caller to mark as touched.
-async function checkCrossing(origin, tabUrl) {
-  const local = (await resolveZone(origin)) === "local";
-  if (!zbCrossingNeedsOk(origin, local, crossing)) return local ? "local" : "public";
-  const ok = await askUser({ kind: "cross", origin, local, seenPublic: crossing.touched.has("public"),
-    seenLocal: crossing.touched.has("local") });
-  if (!ok) {
-    throw new ZbError("REFUSED", `the user did not allow Claude to move to ${origin}: zenbridge asks before Claude goes `
-      + "between public sites and local addresses (no answer within 60 s counts as no)", tabUrl);
-  }
-  crossing.approved.add(zbCrossingKey(origin, local));
-  return local ? "local" : "public";
+// ---- What a call needs your OK for. One question covers all of it.
+// cross: it moves between public sites and local addresses (ZB-8). newSite: you haven't handed Claude this site or
+// allowed it. from: sites Claude read whose content could ride along, for calls that can put something into a page
+// or an address (full: it read more sites than zenbridge can track). longQuery: see checkDestination.
+function needsOf(origin, local, send) {
+  return { origin, local, cross: zbCrossingNeedsOk(origin, local, crossing), newSite: !sites.approved.has(origin),
+    from: send ? zbSendSources(sites.read, origin, sites.sends) : [], full: !!send && sitesFull };
+}
+const mustAsk = (n) => !!(n.cross || n.newSite || n.from.length || n.full || n.longQuery);
+const sourcesOf = (n) => ({ from: n.from.slice(0, 20), more: Math.max(0, n.from.length - 20), ...(n.full ? { full: true } : {}) });
+const seenZones = () => ({ seenPublic: crossing.touched.has("public"), seenLocal: crossing.touched.has("local") });
+function refusal(n, what, tabUrl) {
+  const why = [n.newSite && "it is a site Claude hasn't used since it was turned on",
+    n.cross && "it moves between public sites and local addresses",
+    n.longQuery && `its query is longer than ${ZB_LONG_QUERY} characters`,
+    (n.from.length || n.full) && "it could carry what Claude read on another site"].filter(Boolean);
+  return new ZbError("REFUSED", `the user did not allow Claude to ${what} ${n.origin} (asked because ${why.join("; ")}; `
+    + "no answer within 60 s counts as no)", tabUrl);
+}
+function allowed(n) {  // you clicked Allow
+  if (n.cross) crossing.approved.add(zbCrossingKey(n.origin, n.local));
+  sites.approved.add(n.origin);
+  for (const f of n.from) remember(sites.sends, zbSendKey(f, n.origin));
 }
 
-// Finding 1: before tab_open or navigate takes Claude to `url`, ask you (one window) if any of these hold:
-// the site is new to Claude this session, it crosses between public and local (ZB-8), in go-anywhere mode the
-// query and fragment are longer than ZB_LONG_QUERY characters, or the URL carries a query or fragment to a site
-// other than ones Claude read (data could ride in it). The window shows the whole URL. Returns the zone.
+// Before a tool touches the page in `ctx`: ask if anything above applies. Returns the tab as it is after the answer.
+async function checkPage(ctx, tool) {
+  const send = !DELIVERS_NOTHING.includes(tool) && tool !== "file_upload";  // file_upload always asks in its own window
+  const n = needsOf(ctx.origin, (await resolveZone(ctx.origin)) === "local", send);
+  if (mustAsk(n)) {
+    const sources = n.from.length || n.full ? { tool, ...sourcesOf(n) } : {};
+    const ok = await askUser(n.cross
+      ? { kind: "cross", origin: n.origin, local: n.local, ...seenZones(), ...(n.newSite ? { newSite: true } : {}), ...sources }
+      : n.newSite ? { kind: "site", url: ctx.url, origin: n.origin, local: n.local, newSite: true, crossing: false, longQuery: false,
+        ...seenZones(), from: [], more: 0, ...sources, here: true }
+        : { kind: "send", origin: n.origin, ...sources });
+    if (!ok) throw refusal(n, tool === "click" ? "click on" : send ? "act on" : "use", ctx.url);
+    allowed(n);
+    const now = await resolveArmedTab(ctx.tab.id);  // the tab may have moved on while you decided
+    if (now.origin !== ctx.origin) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was done", now.url);
+    ctx = now;
+  }
+  crossing.touched.add(n.local ? "local" : "public");
+  return ctx;
+}
+
+// Before tab_open or navigate takes Claude to `url`. Anything in an address can carry data, its path too (ZB-01), so
+// sites Claude read count unless this exact address is a link the target site itself showed. In go-anywhere mode a
+// query and fragment over ZB_LONG_QUERY characters always asks. The window shows the whole URL. Returns the zone.
 async function checkDestination(url, tabUrl) {
   const origin = zbOriginOf(url);
-  const local = (await resolveZone(origin)) === "local";
-  const cross = zbCrossingNeedsOk(origin, local, crossing);
-  const newSite = !sites.seen.has(origin) && !sites.approved.has(origin);
-  const extra = zbUrlExtraLength(url);
-  const longQuery = ZB_CONFIG.goAnywhere && extra > ZB_LONG_QUERY;
-  const from = extra > 0 ? zbSendSources(sites.read, origin, sites.sends) : [];
-  if (!cross && !newSite && !longQuery && !from.length) return local ? "local" : "public";
-  const ok = await askUser({ kind: "site", url, origin, local, newSite, crossing: cross, longQuery,
-    seenPublic: crossing.touched.has("public"), seenLocal: crossing.touched.has("local"), from: from.slice(0, 20), more: Math.max(0, from.length - 20) });
-  if (!ok) {
-    const why = [newSite && "it is a site Claude hasn't used this session", cross && "it moves between public sites and local addresses",
-      longQuery && `its query is longer than ${ZB_LONG_QUERY} characters`, from.length && "the URL could carry what Claude read on another site"].filter(Boolean);
-    throw new ZbError("REFUSED", `the user did not allow Claude to open ${origin} (asked because ${why.join("; ")}; `
-      + "no answer within 60 s counts as no)", tabUrl);
+  const ownLink = !!linksFrom.get(origin) && linksFrom.get(origin).has(new URL(url).href);
+  const n = needsOf(origin, (await resolveZone(origin)) === "local", !ownLink);
+  n.longQuery = ZB_CONFIG.goAnywhere && zbUrlExtraLength(url) > ZB_LONG_QUERY;
+  if (mustAsk(n)) {
+    const ok = await askUser({ kind: "site", url, origin, local: n.local, newSite: n.newSite, crossing: n.cross, longQuery: n.longQuery,
+      ...seenZones(), ...sourcesOf(n) });
+    if (!ok) throw refusal(n, "open", tabUrl);
+    allowed(n);
   }
-  if (cross) crossing.approved.add(zbCrossingKey(origin, local));
-  remember(sites.approved, origin);
-  for (const f of from) remember(sites.sends, zbSendKey(f, origin));
-  return local ? "local" : "public";
+  return n.local ? "local" : "public";
 }
 
-// Finding 1: typing, filling, pressing keys or clicking in a page after reading other sites could carry what
-// Claude read into this one. Ask once per (read site, this site) pair. Returns the tab as it is after the answer.
-async function checkSend(ctx, tool) {
-  const from = zbSendSources(sites.read, ctx.origin, sites.sends);
-  if (!from.length) return ctx;
-  const ok = await askUser({ kind: "send", tool, origin: ctx.origin, from: from.slice(0, 20), more: Math.max(0, from.length - 20) });
-  if (!ok) {
-    throw new ZbError("REFUSED", `the user did not allow Claude to ${tool === "click" ? "click" : "enter data"} on ${ctx.origin} after `
-      + "reading other sites: zenbridge asks before Claude could carry what it read on one site into another "
-      + "(no answer within 60 s counts as no)", ctx.url);
-  }
-  for (const f of from) remember(sites.sends, zbSendKey(f, ctx.origin));
-  const now = await resolveArmedTab(ctx.tab.id);  // the tab may have moved on while you decided
-  if (now.origin !== ctx.origin) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was done", now.url);
-  return now;
+// ZB-02: a page load zenbridge stopped in this tab, once. Only the site is named, never the address.
+function throwIfBlocked(tabId, scope, origin, tabUrl) {
+  const site = blocked.get(tabId);
+  if (!site) return;
+  blocked.delete(tabId);
+  if (origin) remember(sites.read, origin);  // where a page tried to go is something it told Claude
+  throw new ZbError("REFUSED", `zenbridge stopped this tab from going to ${site.slice(0, 200)}: the user hasn't allowed that site here. ${
+    zbInScope(scope, site) ? "To go there, call navigate with the address, which asks the user"
+      : "It is outside the sites this tab may use; the user can take the tab back, go there, and hand it over again"}`, tabUrl);
 }
 
 // ------------------------------------------------------------- choke point
@@ -521,15 +571,19 @@ async function settled(tabId, before) {
   for (let i = 0; i < 50; i++) {
     tab = await browser.tabs.get(tabId);
     if (tab.status === "loading") loading = true;
-    if ((tab.url && tab.url !== before && tab.url !== "about:blank") || (loading && tab.status === "complete")) break;
+    if (blocked.has(tabId) || (tab.url && tab.url !== before && tab.url !== "about:blank") || (loading && tab.status === "complete")) break;
     await new Promise((r) => setTimeout(r, 100));
   }
   return tab;
 }
 const withoutTab = ({ tabId, ...rest }) => rest;
 // Finding 2: links in read_tree output (href="...") go through the same URL redaction as everything else.
-const redactHrefs = (tree) => tree.replace(/ href=("(?:[^"\\\n]|\\.){0,600}")/g, (m, q) => {
-  try { return ` href=${JSON.stringify(zbRedactUrl(JSON.parse(q)).slice(0, 300))}`; } catch (e) { return " href=\"\""; }
+const redactHrefs = (tree, origin) => tree.replace(/ href=("(?:[^"\\\n]|\\.){0,600}")/g, (m, q) => {
+  try {
+    const href = JSON.parse(q);
+    if (href.length < 300) rememberLink(origin, href);  // 300 = cut short by the page function
+    return ` href=${JSON.stringify(zbRedactUrl(href).slice(0, 300))}`;
+  } catch (e) { return " href=\"\""; }
 });
 
 const TOOLS = {
@@ -546,6 +600,7 @@ const TOOLS = {
       const hidden = crossing.touched.has(zone === "local" ? "public" : "local") && !crossing.approved.has(zbCrossingKey(origin, zone === "local"));
       // Out-of-scope pages may carry secrets in URL/title: report only that the tab left scope.
       const show = inScope && !hidden;
+      if (show) remember(sites.read, origin);
       tabs.push({ tabId, title: show ? String(tab.title || "").slice(0, 200) : "",
         url: show ? zbRedactUrl(tab.url) : "", active: !!tab.active, inScope, ...(inScope ? { zone } : {}) });
     }
@@ -609,21 +664,25 @@ const TOOLS = {
       await (a.history === "back" ? browser.tabs.goBack(ctx.tab.id) : browser.tabs.goForward(ctx.tab.id));
       const tab = await settled(ctx.tab.id, before);
       const landed = zbOriginOf(tab.url);
+      throwIfBlocked(ctx.tab.id, ctx.scope, null, ctx.url);
       if (landed && landed !== ctx.origin && zbInScope(ctx.scope, landed)) {
-        try { crossing.touched.add(await checkCrossing(landed, tab.url)); } catch (e) {
+        try { await checkPage({ tab, scope: ctx.scope, origin: landed, url: tab.url }, "read_page"); } catch (e) {
           // Not allowed: step back to where it was, and say so.
           await (a.history === "back" ? browser.tabs.goForward(ctx.tab.id) : browser.tabs.goBack(ctx.tab.id)).catch(ignore);
           throw e;
         }
       }
       // Report where history landed, but never the URL of a page outside this tab's scope.
-      const url = zbInScope(ctx.scope, zbOriginOf(tab.url)) ? zbRedactUrl(tab.url) : "(a page outside this tab's scope)";
+      const shown = zbInScope(ctx.scope, landed);
+      if (shown) remember(sites.read, landed);
+      const url = shown ? zbRedactUrl(tab.url) : "(a page outside this tab's scope)";
       return { tabId: ctx.tab.id, url };
     }
     if (!zbInScope(ctx.scope, zbOriginOf(a.url))) throw new ZbError("OUT_OF_SCOPE", "target origin is not in this tab's scope", ctx.url);
     await checkDestination(a.url, ctx.url);
     await browser.tabs.update(ctx.tab.id, { url: a.url });
     await settled(ctx.tab.id, before);
+    throwIfBlocked(ctx.tab.id, ctx.scope, zbOriginOf(a.url), ctx.url);  // it answered with a redirect to a site you haven't allowed
     return { tabId: ctx.tab.id, url: zbRedactUrl(a.url) };
   },
   async reload(a) {
@@ -636,8 +695,14 @@ const TOOLS = {
     }
     // Finding 6: reloading a page is acting on it. Each tab's site is checked like any other tool call (a local
     // tab after public work asks first); if you say no to any, nothing is reloaded.
+    const before = [...crossing.touched];
     const zones = [];
-    for (const tab of todo) zones.push(await checkCrossing(zbOriginOf(tab.url), tab.url));
+    for (const tab of todo) {
+      await checkPage({ tab, scope: armed.get(tab.id), origin: zbOriginOf(tab.url), url: tab.url }, "read_page");
+      zones.push(...crossing.touched);
+      crossing.touched.clear();  // tabs in one reload don't count as crossings of each other
+      for (const z of before) crossing.touched.add(z);
+    }
     const reloaded = [];
     for (const tab of todo) {
       await browser.tabs.reload(tab.id, { bypassCache: !!a.bypassCache });
@@ -667,7 +732,9 @@ const TOOLS = {
       dataUrl = await withTimeout(browser.tabs.captureTab(ctx.tab.id, opts), 15000,
         "the tab did not render in time (is the window minimized or the tab in another workspace?); try tab_switch, or ask the user to bring the window forward, then screenshot again", ctx);
     } finally { await quietCue(ctx, { kind: "glow" }); }
-    await resolveArmedTab(ctx.tab.id);  // tab may have navigated out of scope during capture
+    // ZB-04: if the tab went to another site while it was captured, the image may show that one: throw it away.
+    const now = await resolveArmedTab(ctx.tab.id);
+    if (now.origin !== ctx.origin) throw new ZbError("REFUSED", "the page changed site during the screenshot, so the image was thrown away", now.url);
     const mime = a.fullPage ? "image/jpeg" : "image/png";
     const prefix = `data:${mime};base64,`;
     if (typeof dataUrl !== "string" || !dataUrl.startsWith(prefix)) throw new ZbError("INTERNAL", "unexpected capture format", ctx.url);
@@ -681,10 +748,12 @@ const TOOLS = {
   async read_page(a, ctx) {
     const r = await inject(ctx, zbReadText, { maxChars: a.maxChars || 20000 });
     const links = (Array.isArray(r.links) ? r.links : []).slice(0, 100)
-      .filter((l) => l && typeof l.text === "string" && typeof l.href === "string" && zbOriginOf(l.href))
+      .filter((l) => l && typeof l.text === "string" && typeof l.href === "string" && zbOriginOf(l.href));
+    for (const l of links) if (l.href.length < 2048) rememberLink(ctx.origin, l.href);
+    const shown = links
       .map((l) => ({ text: l.text.slice(0, 120), href: zbRedactUrl(l.href) }));
     return { title: String(r.title || "").slice(0, 200), url: zbRedactUrl(ctx.url),
-      text: String(r.text || "").slice(0, a.maxChars || 20000), truncated: !!r.truncated, links };
+      text: String(r.text || "").slice(0, a.maxChars || 20000), truncated: !!r.truncated, links: shown };
   },
   async click(a, ctx) {
     const r = await inject(ctx, zbClick, withoutTab(a));
@@ -720,7 +789,7 @@ const TOOLS = {
   async read_tree(a, ctx) {
     const max = a.maxChars || 50000;
     const r = await inject(ctx, zbPage, { op: "tree", filter: a.filter || "all", depth: a.depth || 30, ref: a.ref, maxChars: max });
-    return { title: str(r.title, 200), url: zbRedactUrl(ctx.url), tree: str(redactHrefs(str(r.tree, max)), max), truncated: !!r.truncated,
+    return { title: str(r.title, 200), url: zbRedactUrl(ctx.url), tree: str(redactHrefs(str(r.tree, max), ctx.origin), max), truncated: !!r.truncated,
       nodes: Math.min(int(r.nodes), 1000000) };
   },
   async find(a, ctx) {
@@ -837,13 +906,17 @@ const TOOLS = {
 const CUES = { click: "click", hover: "hover", drag: "hover", type: "type", key: "type", form_input: "type", file_upload: "type",
   scroll: "scroll", read_page: "glow", read_tree: "glow", find: "glow", inject_css: "glow", wait_for: "glow" };
 
-// Tools that neither read nor act on the page they are given (navigate checks its target instead).
-const NO_CROSSING = ["tab_switch", "tab_close", "navigate"];
-// Finding 1: tools whose result carries page content to Claude, and tools that could carry it into a page.
-const READS = ["read_page", "read_tree", "find", "screenshot", "console_messages", "network_requests", "click", "hover", "drag"];
-const SENDS = ["type", "form_input", "key", "click"];
+// Tools that never touch the page they are given: navigate checks its target instead, and switching to or closing a
+// tab asks nothing (and approves nothing).
+const NO_PAGE = ["tab_switch", "tab_close", "navigate"];
+// ZB-04: tools that can't put anything into a page. Every other tool with a tabId could carry what Claude read on
+// another site into this one, so it asks (navigate and file_upload in their own windows).
+const DELIVERS_NOTHING = ["read_page", "read_tree", "find", "screenshot", "console_messages", "network_requests", "wait_for", "tab_switch", "tab_close"];
+// Tools whose result tells Claude nothing about the page. All others count as reading the site, before they run:
+// even an error can say something about it.
+const TELLS_NOTHING = [...NO_PAGE, "inject_css", "resize_window"];
 
-// validate -> resolve tab -> check armed -> check scope -> public/local crossing -> cue -> perform -> validate result -> return
+// validate -> resolve tab -> check armed -> check scope -> ask you if needed (checkPage) -> cue -> perform -> validate result -> return
 async function handleRequest(msg) {
   await settingsReady;
   const id = msg && typeof msg.id === "string" && /^[0-9a-f]{16,64}$/.test(msg.id) ? msg.id : NO_ID;
@@ -873,11 +946,12 @@ async function handleRequest(msg) {
   let ctx = null;
   try {
     if (Object.hasOwn(msg.args, "tabId")) ctx = await resolveArmedTab(msg.args.tabId);
-    if (ctx && !NO_CROSSING.includes(msg.tool)) {  // ZB-8: reading or acting on a page in the other kind of site
-      crossing.touched.add(await checkCrossing(ctx.origin, ctx.url));
+    if (ctx && !NO_PAGE.includes(msg.tool)) {
+      throwIfBlocked(ctx.tab.id, ctx.scope, ctx.origin, ctx.url);
+      ctx = await checkPage(ctx, msg.tool);
     }
-    if (ctx && SENDS.includes(msg.tool)) ctx = await checkSend(ctx, msg.tool);
-    if (ctx) remember(sites.seen, ctx.origin);
+    if (ctx && msg.tool === "navigate") blocked.delete(ctx.tab.id);  // it asks about its own target
+    if (ctx && !TELLS_NOTHING.includes(msg.tool)) remember(sites.read, ctx.origin);
     const kind = ctx && CUES[msg.tool];
     if (kind) {
       const a = msg.tool === "drag" ? msg.args.from : msg.args;
@@ -886,7 +960,6 @@ async function handleRequest(msg) {
     const result = await TOOLS[msg.tool](msg.args, ctx);
     const rerr = zbValidateResult(ZB_SCHEMA, msg.tool, result);
     if (rerr) return fail("INTERNAL", `unexpected result (${rerr})`, ctx && ctx.url);
-    if (ctx && READS.includes(msg.tool)) remember(sites.read, ctx.origin);
     const out = { v: 1, id, ok: true, result };
     if (ctx) out.tabUrl = String(ctx.url).slice(0, 2048);
     return out;

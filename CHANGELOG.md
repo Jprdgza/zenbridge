@@ -4,6 +4,24 @@ Each version here is a tagged release on GitHub. Its `.xpi` is signed by
 addons.mozilla.org when the release job has AMO keys; otherwise the release
 carries an unsigned build, which is signed by uploading it to addons.mozilla.org.
 
+## [1.5.6] - Unreleased
+
+Fixes from a second security review.
+
+- **One rule for moving data between sites.** After Claude reads one site,
+  zenbridge asks before anything that could carry it to another: any address
+  there (the path counts now, not only the part after `?`), and hovering,
+  dragging, scrolling, restyling and resizing as well as typing and clicking.
+  Everything a tool returns counts as reading, including tab titles in
+  `tabs_list`. Links a site showed on its own pages don't ask.
+- **Redirects and links can't take Claude to a site you haven't allowed.** In
+  Claude's tabs such a page load is stopped before it is sent, and Claude is told
+  which site it was. If you want to browse in a tab you handed over, take it back
+  first. Sites that redirect to another address (`example.com` to
+  `www.example.com`) ask once more for the new one.
+- `inject_css` refuses custom properties and text in `content`. A screenshot is
+  thrown away if the tab changes site while it is taken.
+
 ## [1.5.5] - 2026-12-05
 
 Fixes from the December 2026 security assessment.

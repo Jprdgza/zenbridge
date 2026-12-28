@@ -248,7 +248,7 @@ const ZB_SCHEMA = {
      ]
     }
    },
-   "description": "Click an element by ref (from read_tree/find), CSS selector, or viewport CSS-pixel coordinates (x, y). Give exactly one of ref, selector or x+y. button: left (default), right (context menu event) or middle; clickCount 2 = double-click, 3 = triple-click; modifiers hold keys like ctrl or shift. Events are synthetic (isTrusted=false). After Claude has read other sites this session, the first such action on a site waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
+   "description": "Click an element by ref (from read_tree/find), CSS selector, or viewport CSS-pixel coordinates (x, y). Give exactly one of ref, selector or x+y. button: left (default), right (context menu event) or middle; clickCount 2 = double-click, 3 = triple-click; modifiers hold keys like ctrl or shift. Events are synthetic (isTrusted=false). After Claude has read other sites this session, the first action on a site (also hover, drag, scroll, inject_css or resize_window) waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -802,7 +802,7 @@ const ZB_SCHEMA = {
      }
     ]
    },
-   "description": "Set a form control directly (ref or selector): value for selects (option value or text), text inputs, textareas, dates, ranges and numbers; checked for checkboxes and radio buttons. Fires input and change events. Refuses password, one-time-code and card fields. After Claude has read other sites this session, the first such action on a site waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
+   "description": "Set a form control directly (ref or selector): value for selects (option value or text), text inputs, textareas, dates, ranges and numbers; checked for checkboxes and radio buttons. Fires input and change events. Refuses password, one-time-code and card fields. After Claude has read other sites this session, the first action on a site (also hover, drag, scroll, inject_css or resize_window) waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1029,7 +1029,7 @@ const ZB_SCHEMA = {
      "optional": true
     }
    },
-   "description": "Press keys in the focused element (or ref/selector, focused first). Space-separated presses, each optionally with modifiers: \"Enter\", \"Tab\", \"shift+Tab\", \"cmd+a Backspace\", \"ArrowDown ArrowDown Enter\". repeat runs the whole sequence again. Common default actions (Enter submits, Tab moves focus, Backspace deletes, select-all, undo, arrows and Page keys scroll) are emulated; refuses typing characters into password, one-time-code and card fields. After Claude has read other sites this session, the first such action on a site waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
+   "description": "Press keys in the focused element (or ref/selector, focused first). Space-separated presses, each optionally with modifiers: \"Enter\", \"Tab\", \"shift+Tab\", \"cmd+a Backspace\", \"ArrowDown ArrowDown Enter\". repeat runs the whole sequence again. Common default actions (Enter submits, Tab moves focus, Backspace deletes, select-all, undo, arrows and Page keys scroll) are emulated; refuses typing characters into password, one-time-code and card fields. After Claude has read other sites this session, the first action on a site (also hover, drag, scroll, inject_css or resize_window) waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1096,7 +1096,7 @@ const ZB_SCHEMA = {
      ]
     }
    },
-   "description": "Navigate an armed tab to an http/https URL in that tab's scope (any site in go-anywhere mode), or go back/forward in its history (history: \"back\" | \"forward\"). Opening a site Claude hasn't used this session, a URL whose query or fragment could carry what Claude read on another site, or (go-anywhere) a query plus fragment over 200 characters, and moving between public sites and local addresses, wait for the user to click Allow in a zenbridge window (up to 60 s); REFUSED means they said no.",
+   "description": "Navigate an armed tab to an http/https URL in that tab's scope (any site in go-anywhere mode), or go back/forward in its history (history: \"back\" | \"forward\"). Opening a site the user hasn't allowed this session, any URL that could carry what Claude read on another site (links the site itself showed don't), or (go-anywhere) a query plus fragment over 200 characters, and moving between public sites and local addresses, wait for the user to click Allow in a zenbridge window (up to 60 s); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1787,7 +1787,7 @@ const ZB_SCHEMA = {
     ],
     "type": "object"
    },
-   "description": "Open a new tab on any http/https site (go-anywhere mode; otherwise localhost or a site already armed). It is armed automatically when a Claude session is active or the user has armed a tab; check the 'armed' field. Opening a site Claude hasn't used this session, a URL whose query or fragment could carry what Claude read on another site, or (go-anywhere) a query plus fragment over 200 characters, and moving between public sites and local addresses, wait for the user to click Allow in a zenbridge window (up to 60 s); REFUSED means they said no.",
+   "description": "Open a new tab on any http/https site (go-anywhere mode; otherwise localhost or a site already armed). It is armed automatically when a Claude session is active or the user has armed a tab; check the 'armed' field. Opening a site the user hasn't allowed this session, any URL that could carry what Claude read on another site (links the site itself showed don't), or (go-anywhere) a query plus fragment over 200 characters, and moving between public sites and local addresses, wait for the user to click Allow in a zenbridge window (up to 60 s); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {
@@ -1980,7 +1980,7 @@ const ZB_SCHEMA = {
      "optional": true
     }
    },
-   "description": "Type text into an element (ref or CSS selector) or the focused element, optionally clearing it first and pressing one key after. Refuses password, one-time-code and card fields. For key combinations use the key tool. After Claude has read other sites this session, the first such action on a site waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
+   "description": "Type text into an element (ref or CSS selector) or the focused element, optionally clearing it first and pressing one key after. Refuses password, one-time-code and card fields. For key combinations use the key tool. After Claude has read other sites this session, the first action on a site (also hover, drag, scroll, inject_css or resize_window) waits for the user's Allow (once per pair of sites); REFUSED means they said no.",
    "result": {
     "additionalProperties": false,
     "properties": {

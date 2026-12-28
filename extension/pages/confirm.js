@@ -22,6 +22,7 @@ const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024
 // The sites Claude read that the new action could carry data from.
 function sources(d, intro) {
   const from = Array.isArray(d.from) ? d.from.filter((x) => typeof x === "string") : [];
+  if (d.full) line("Claude has read more sites than zenbridge can keep track of, so it asks every time.");
   if (!from.length) return;
   line(intro);
   const list = document.createElement("ul");
@@ -66,16 +67,17 @@ function render(d) {
     $("allow").textContent = "Upload";
   } else if (d.kind === "site") {
     // Finding 1: the whole address, query included, so you can see what would be sent in it.
-    $("title").textContent = d.local ? "Let Claude open a local address?" : "Let Claude open this page?";
+    $("title").textContent = d.here ? "Let Claude use this page?" : d.local ? "Let Claude open a local address?" : "Let Claude open this page?";
     line(String(d.url || d.origin), "site");
-    if (d.newSite) line("Claude hasn't used this site since it was turned on.");
+    if (d.newSite) line(d.here ? "Claude's tab is on this site, which you haven't handed it or allowed since it was turned on."
+      : "Claude hasn't used this site since it was turned on.");
     if (d.crossing) {
       line(d.local ? "This is a local address: it reaches services on your computer or network."
         : "Claude has worked on local addresses since it was turned on, and this is a public site.");
     }
     if (d.longQuery) line("The address carries a lot of extra text after the ? or #. That is a common way to send data to a site.");
-    sources(d, "The text in this address could include what Claude read on:");
-    $("allow").textContent = "Open";
+    sources(d, d.here ? "What Claude does here could include what it read on:" : "The text in this address could include what Claude read on:");
+    $("allow").textContent = d.here ? "Allow" : "Open";
   } else if (d.kind === "history") {
     // Finding 6: Claude has been on both public sites and local addresses, and history could cross between them.
     $("title").textContent = d.direction === "forward" ? "Let Claude go forward in this tab?" : "Let Claude go back in this tab?";
@@ -83,7 +85,8 @@ function render(d) {
     line("Claude has worked on both public sites and local addresses since it was turned on, and this tab's history could take it from one to the other. If it lands across that line, zenbridge asks again.");
     $("allow").textContent = "Allow";
   } else if (d.kind === "send") {
-    $("title").textContent = d.tool === "click" ? "Let Claude click on this site?" : "Let Claude enter data on this site?";
+    $("title").textContent = d.tool === "click" ? "Let Claude click on this site?"
+      : ["type", "form_input", "key"].includes(d.tool) ? "Let Claude enter data on this site?" : "Let Claude act on this site?";
     line(String(d.origin), "site");
     sources(d, "Claude has read these other sites since it was turned on. What it types or submits here could include what it read there:");
     $("allow").textContent = "Allow";
@@ -97,6 +100,8 @@ function render(d) {
     } else {
       line("Claude has worked on local addresses since it was turned on. A public site could receive what it read there.");
     }
+    if (d.newSite) line("Claude hasn't used this site since it was turned on.");
+    sources(d, "What Claude does here could include what it read on:");
     $("allow").textContent = "Allow";
   }
   line("Allow only if you asked Claude to do this.");

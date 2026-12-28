@@ -95,10 +95,31 @@ function zbIsSensitiveField(tag, type, autocomplete, label) { return zbSensitive
 // could leak page data to a server (attribute-selector exfiltration). Backslash escapes are
 // refused so those words can't be disguised (u\72l(...)).
 const ZB_CSS_FETCH = /url\s*\(|@import|image-set\s*\(|\bimage\s*\(|cross-fade\s*\(|-moz-element|\bsrc\s*\(/i;
+// css with comments as a space and every string as "": what is left is structure only. A comment inside a string, or
+// a quote inside a comment, is not one, so this walks the text the way a CSS parser does.
+function zbCssSkeleton(css) {
+  let out = "";
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (c === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      out += " ";
+      i = end < 0 ? css.length : end + 1;
+    } else if (c === '"' || c === "'") {
+      for (i++; i < css.length && css[i] !== c && !/[\n\r\f]/.test(css[i]); i++) if (css[i] === "\\") i++;
+      out += '""';
+    } else out += c;
+  }
+  return out;
+}
 function zbCssProblem(css) {
   if (typeof css !== "string" || css.length === 0) return "css must be a non-empty string";
   if (css.includes("\\")) return "backslash escapes are not allowed in injected CSS";
   if (ZB_CSS_FETCH.test(css)) return "injected CSS may not load resources (url(), @import, image-set(), ...)";
+  // ZB-04: the page can read custom properties and generated text back, so they could hand it what Claude read elsewhere.
+  const bare = zbCssSkeleton(css);
+  if (/(^|[;{}\s])--[^\s:;{}()]*\s*:/.test(bare) || /@property/i.test(bare)) return "injected CSS may not set custom properties (--name: ...)";
+  if (/(^|[;{}\s])content\s*:[^;{}]*"/i.test(bare)) return "injected CSS may not put text in content: \"...\"";
   return null;
 }
 

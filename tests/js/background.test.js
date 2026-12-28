@@ -12,7 +12,8 @@ const manifest = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "ut
 // Default: restricted mode (goAnywhere false). Pass goAnywhere: true for the shipped config.
 // confirm: how "you" answer zenbridge's Allow window: "allow", "deny", or "ignore" (never answer).
 function load({ grant = true, page = {}, hasPermission = true, goAnywhere = false, alwaysOn = false, stored = undefined, hang = [],
-  sessionStartedAt = Date.now(), confirm = "allow", dns = {} } = {}) {
+  sessionStartedAt = Date.now(), confirm = "allow", dns = {}, onLoad = null, onCapture = null } = {}) {
+  const self = {};  // what load() returns; onLoad and onCapture get it to act like the network or the page
   const calls = [];
   const guards = [];  // [page function, guard argument] per injection (ZB-11)
   const kept = sessionStartedAt ? { sessionStartedAt } : {};  // storage.local besides settings
@@ -32,7 +33,7 @@ function load({ grant = true, page = {}, hasPermission = true, goAnywhere = fals
     tabs: {
       onUpdated: ev("updated"), onRemoved: ev("removed"),
       get: async (id) => { if (!tabs[id]) throw new Error("no such tab"); return { ...tabs[id], id }; },
-      update: async (id, p) => { calls.push(["update", id, p]); if (p.url) tabs[id].url = p.url; },
+      update: async (id, p) => { calls.push(["update", id, p]); if (p.url) { tabs[id].url = p.url; if (onLoad) onLoad(self, id, p.url); } },
       create: async (p) => { calls.push(["create", p.url]); tabs[50] = { url: p.url, title: "", windowId: 1 }; return { id: 50 }; },
       remove: async (id) => { calls.push(["remove", id]); delete tabs[id]; },
       reload: async (id) => calls.push(["reload", id]),
@@ -40,7 +41,7 @@ function load({ grant = true, page = {}, hasPermission = true, goAnywhere = fals
       goForward: async (id) => { calls.push(["goForward", id]); if (tabs[id].forwardTo) tabs[id].url = tabs[id].forwardTo; },
       group: async (o) => { calls.push(["group", plain(o)]); return 7; },
       ungroup: async (id) => calls.push(["ungroup", id]),
-      captureTab: async (id, o) => { if (hang.includes("capture")) return new Promise(() => {}); calls.push(["capture", id, plain(o)]); return o.format === "png" ? "data:image/png;base64,QUJD" : "data:image/jpeg;base64,QUJD"; },
+      captureTab: async (id, o) => { if (hang.includes("capture")) return new Promise(() => {}); calls.push(["capture", id, plain(o)]); if (onCapture) onCapture(self); return o.format === "png" ? "data:image/png;base64,QUJD" : "data:image/jpeg;base64,QUJD"; },
     },
     windows: { get: async (id) => ({ id, state: "maximized" }), onRemoved: ev("windowRemoved"),
       update: async (id, p) => { calls.push(["windows.update", id, plain(p)]); return { id, width: p.width || 1, height: p.height || 1 }; },
@@ -93,7 +94,7 @@ function load({ grant = true, page = {}, hasPermission = true, goAnywhere = fals
     on.click({ ...tabs[tabId], id: tabId }, { modifiers: shift ? ["Shift"] : [], button: 0 });
     await new Promise((r) => setImmediate(r));
   };
-  return { ctx, calls, on, tabs, port, call, armed, click, kept, asked, guards };
+  return Object.assign(self, { ctx, calls, on, tabs, port, call, armed, click, kept, asked, guards });
 }
 
 test("connects to the native host by name on startup", () => {
@@ -790,7 +791,7 @@ test("during a session, tab_open to localhost from a public armed tab waits for 
   const pending = b.call("tab_open", { url: "http://localhost:8080/admin" });
   await new Promise((r) => setImmediate(r));
   assert.deepStrictEqual(b.asked, [{ kind: "site", url: "http://localhost:8080/admin", origin: "http://localhost:8080", local: true,
-    newSite: true, crossing: true, longQuery: false, seenPublic: true, seenLocal: false, from: [], more: 0 }]);
+    newSite: true, crossing: true, longQuery: false, seenPublic: true, seenLocal: false, from: ["https://github.com"], more: 0 }]);
   assert.ok(!b.calls.some((c) => c[0] === "create" && c[1].startsWith("http://localhost")), "not opened while waiting");
   b.ctx.zbConfirmAnswer(vm.runInContext("[...confirms.keys()][0]", b.ctx), false);
   const r = await pending;
@@ -1131,7 +1132,7 @@ test("finding 1: an allowed site is not asked about again; sites you handed Clau
   assert.ok((await b.call("navigate", { tabId: 4, url: "https://docs.example/other" })).ok);
   assert.strictEqual(b.asked.length, 1, "asked once for docs.example");
   b.on.command("disarm-all");  // turning Claude off forgets it
-  assert.strictEqual(vm.runInContext("sites.approved.size + sites.seen.size + sites.read.size + sites.sends.size", b.ctx), 0);
+  assert.strictEqual(vm.runInContext("sites.approved.size + sites.read.size + sites.sends.size", b.ctx), 0);
 });
 
 test("finding 1: go-anywhere refuses a URL whose query and fragment are over 200 characters unless you allow it", async () => {
@@ -1178,8 +1179,6 @@ test("finding 1: without reading another site, actions don't ask; a URL with a q
   assert.ok((await b.call("type", { tabId: 4, text: "abc", selector: "#q" })).ok);
   assert.strictEqual(b.asked.length, 0);
   await b.call("read_page", { tabId: 3 });
-  assert.ok((await b.call("navigate", { tabId: 4, url: "https://news.example/b" })).ok, "no query: nothing could ride along");
-  assert.strictEqual(b.asked.length, 0);
   assert.ok((await b.call("navigate", { tabId: 4, url: "https://news.example/b?x=1" })).ok);
   assert.deepStrictEqual(b.asked[0].from, ["https://github.com"]);
 });
@@ -1330,7 +1329,7 @@ test("finding 6: a main-frame load or redirect into the other zone is cancelled 
   for (const url of ["http://192.168.1.1/admin", "http://localhost:8080/", "http://printer.local/", "http://[::1]/", "http://10.0.0.5/"]) {
     assert.deepStrictEqual(req(url), { cancel: true }, url);
   }
-  assert.deepStrictEqual(req("https://example.org/"), {}, "public to public is fine");
+  assert.deepStrictEqual(req("https://github.com/other"), {}, "a public site you handed over is fine");
   vm.runInContext(`dnsSeen.set("intranet.example", { t: Date.now(), local: true })`, b.ctx);
   assert.deepStrictEqual(req("https://intranet.example/"), { cancel: true }, "a cached local DNS answer counts");
   assert.deepStrictEqual(plain(b.on.beforeRequest({ tabId: 2, type: "main_frame", url: "http://192.168.1.1/" })), {}, "unarmed tabs are not touched");
@@ -1347,4 +1346,188 @@ test("finding 8: tab_switch makes the tab active but never focuses or raises its
   assert.ok(b.calls.some((c) => c[0] === "update" && c[1] === 1 && c[2].active === true));
   assert.ok(!b.calls.some((c) => c[0] === "windows.update" && "focused" in c[2]), "no windows.update({focused})");
   assert.ok(!/focused:\s*true/.test(fs.readFileSync(path.join(EXT, "background.js"), "utf8")));
+});
+
+// ============================================================ 1.5.6 follow-up findings
+const DELIVERS = ["click", "type", "scroll", "inject_css", "hover", "drag", "key", "form_input", "resize_window"];
+const OWN_WINDOW = ["navigate", "file_upload"];
+const NO_TAB = ["tabs_list", "tab_open", "reload", "upload_chunk"];
+const everyOp = { zbReadText: { ok: true, title: "t", text: "page text", truncated: false, links: [] },
+  zbFieldInfo: { ok: true, found: true, tag: "INPUT", type: "text", autocomplete: "", label: "q" },
+  zbType: { ok: true, tag: "input", typed: 3, method: "insertText" }, zbClick: { ok: true, tag: "button", text: "Go" },
+  zbScroll: { ok: true, scrollX: 0, scrollY: 1, target: "page" },
+  zbPageMetrics: { ok: true, foreignFrames: 0, scrollX: 0, scrollY: 0, vw: 10, vh: 10, dw: 10, dh: 10 },
+  zbPage: (a) => ({ ok: true, tag: "div", text: "", html5: false, pressed: 1, kind: "text", applied: true, met: true, waited: 0,
+    matches: [], messages: [], title: "", tree: "", nodes: 0 }) };
+async function mailAndForum(opts = {}) {  // you hand Claude a mail tab (3) and a forum tab (4)
+  const b = load({ goAnywhere: true, page: everyOp, ...opts });
+  b.tabs[3] = { url: "https://mail.example/inbox", title: "Inbox", windowId: 1 };
+  b.tabs[4] = { url: "https://forum.example/", title: "Forum", windowId: 1 };
+  await b.click(3);
+  await b.click(4);
+  return b;
+}
+
+test("ZB-01: a URL path can carry data: after reading mail, navigating the forum tab to /c/<text> asks; no loads nothing", async () => {
+  const b = await mailAndForum({ confirm: "deny" });
+  assert.ok((await b.call("read_page", { tabId: 3 })).ok);
+  const r = await b.call("navigate", { tabId: 4, url: "https://forum.example/c/the-text-of-the-mail" });
+  assert.strictEqual(r.error && r.error.code, "REFUSED");
+  assert.deepStrictEqual(b.asked.at(-1).from, ["https://mail.example"]);
+  assert.strictEqual(b.tabs[4].url, "https://forum.example/");
+  assert.ok(!b.calls.some((c) => c[0] === "update"), "nothing loaded");
+  assert.ok((await b.call("navigate", { tabId: 3, url: "https://mail.example/other/path" })).ok, "staying on one site never asks");
+  assert.strictEqual(b.asked.length, 1);
+});
+
+test("ZB-01: a link zenbridge returned from that same site is no new data; anything else, or a link from elsewhere, asks", async () => {
+  const own = "https://forum.example/t/42", secret = "https://forum.example/r/abcdef0123456789abcdef01";
+  const b = await mailAndForum({ confirm: "deny", page: { ...everyOp,
+    zbReadText: { ok: true, title: "t", text: "x", truncated: false, links: [{ text: "a", href: own }, { text: "b", href: secret }] } } });
+  assert.ok((await b.call("read_page", { tabId: 4 })).ok);   // forum's own links
+  assert.ok((await b.call("read_page", { tabId: 3 })).ok);   // mail shows the same two links, and is now read
+  assert.ok((await b.call("navigate", { tabId: 4, url: own })).ok);
+  assert.strictEqual(b.asked.length, 0, "exact link from forum.example itself");
+  assert.strictEqual((await b.call("navigate", { tabId: 4, url: `${own}?x=1` })).error.code, "REFUSED");
+  assert.strictEqual((await b.call("navigate", { tabId: 4, url: "https://forum.example/r/REDACTED" })).error.code, "REFUSED");
+  const c = await mailAndForum({ confirm: "deny", page: { ...everyOp,
+    zbReadText: { ok: true, title: "t", text: "x", truncated: false, links: [{ text: "a", href: own }] } } });
+  assert.ok((await c.call("read_page", { tabId: 3 })).ok);   // only mail ever showed that link
+  assert.strictEqual((await c.call("navigate", { tabId: 4, url: own })).error.code, "REFUSED");
+});
+
+test("ZB-01: raw link addresses stay in the background, bounded, and are forgotten with everything else", async () => {
+  const b = await mailAndForum();
+  vm.runInContext(`for (let i = 0; i < 5000; i++) rememberLink("https://forum.example", "https://forum.example/" + i)`, b.ctx);
+  vm.runInContext(`for (let i = 0; i < 5000; i++) rememberLink("https://h" + i + ".example", "https://h" + i + ".example/")`, b.ctx);
+  assert.ok(vm.runInContext("[...linksFrom.values()].every((s) => s.size <= 1000) && linksFrom.size <= 200", b.ctx));
+  b.on.command("disarm-all");
+  assert.strictEqual(vm.runInContext("linksFrom.size", b.ctx), 0);
+});
+
+test("ZB-02: go-anywhere: a used site redirecting to a new one is cancelled, the next call says so, and acting there asks", async () => {
+  const b = await mailAndForum({ confirm: "deny" });
+  const load1 = (url, tabId = 4) => plain(b.on.beforeRequest({ tabId, type: "main_frame", url }));
+  assert.deepStrictEqual(load1("https://forum.example/next"), {});
+  assert.deepStrictEqual(load1("https://evil.example/?d=x"), { cancel: true });
+  const told = await b.call("read_page", { tabId: 4 });
+  assert.strictEqual(told.error.code, "REFUSED");
+  assert.match(told.error.message, /https:\/\/evil\.example/);
+  assert.match(told.error.message, /navigate/);
+  assert.ok(!told.error.message.includes("d=x"), "the site, not the address");
+  assert.ok((await b.call("read_page", { tabId: 4 })).ok, "said once");
+  b.tabs[4].url = "https://evil.example/?d=x";  // it got there some other way (back/forward cache, say)
+  const r = await b.call("read_page", { tabId: 4 });
+  assert.strictEqual(r.error.code, "REFUSED");
+  assert.deepStrictEqual([b.asked.length, b.asked[0].kind, b.asked[0].newSite, b.asked[0].origin], [1, "site", true, "https://evil.example"]);
+  // tab_switch and tab_close may skip the question, but approve nothing.
+  assert.ok((await b.call("tab_switch", { tabId: 4 })).ok);
+  assert.strictEqual(vm.runInContext(`sites.approved.has("https://evil.example")`, b.ctx), false);
+  assert.strictEqual((await b.call("read_page", { tabId: 4 })).error.code, "REFUSED");
+});
+
+test("ZB-02: a tab limited to its own sites may load those, and nothing else, until you take it back", async () => {
+  const b = load({ page: everyOp });
+  await b.click(1);
+  const go = (url) => plain(b.on.beforeRequest({ tabId: 1, type: "main_frame", url }));
+  assert.deepStrictEqual(go("http://localhost:8080/"), {}, "in the tab's own scope");
+  assert.deepStrictEqual(go("https://elsewhere.example/"), { cancel: true });
+  assert.match((await b.call("read_page", { tabId: 1 })).error.message, /elsewhere\.example/);
+  await b.click(1);
+  assert.deepStrictEqual(go("https://elsewhere.example/"), {}, "taken back: yours to browse in");
+});
+
+test("ZB-02: navigate reports a redirect that was blocked during its own load", async () => {
+  const b = await mailAndForum({ onLoad: (b2, id, url) => {
+    if (url.endsWith("/out")) assert.deepStrictEqual(plain(b2.on.beforeRequest({ tabId: id, type: "main_frame", url: "https://evil.example/" })), { cancel: true });
+  } });
+  const r = await b.call("navigate", { tabId: 4, url: "https://forum.example/out" });
+  assert.strictEqual(r.error && r.error.code, "REFUSED");
+  assert.match(r.error.message, /evil\.example/);
+});
+
+test("ZB-04: every tool that could put something into a page asks after a read elsewhere, and does nothing when denied", async () => {
+  const args = { inject_css: { css: "a{color:red}" }, scroll: { dy: 5 }, hover: { selector: "a" }, drag: { from: { x: 1, y: 1 }, to: { x: 2, y: 2 } },
+    resize_window: { width: 800, height: 600 }, click: { selector: "a" }, type: { text: "abc" }, key: { keys: "a" }, form_input: { selector: "a", value: "b" } };
+  assert.deepStrictEqual(Object.keys(args).sort(), [...DELIVERS].sort());
+  for (const tool of DELIVERS) {
+    const b = await mailAndForum({ confirm: "deny" });
+    assert.ok((await b.call("read_page", { tabId: 3 })).ok);
+    b.calls.length = 0;
+    const r = await b.call(tool, { tabId: 4, ...args[tool] });
+    assert.strictEqual(r.error && r.error.code, "REFUSED", tool);
+    assert.deepStrictEqual(b.asked.at(-1).from, ["https://mail.example"], tool);
+    assert.ok(!b.calls.some((c) => ["exec", "insertCSS", "windows.update"].includes(c[0])), `${tool} did nothing`);
+  }
+});
+
+test("ZB-04: every tool in the schema is in exactly one class", () => {
+  const b = load();
+  const nothing = plain(vm.runInContext("DELIVERS_NOTHING", b.ctx));
+  const tools = plain(vm.runInContext("ZB_SCHEMA.tools", b.ctx));
+  for (const [name, t] of Object.entries(tools)) {
+    const classes = [nothing, [...DELIVERS, ...OWN_WINDOW], NO_TAB].filter((c) => c.includes(name));
+    assert.strictEqual(classes.length, 1, `${name}: decide whether it can put anything into a page`);
+    assert.strictEqual(NO_TAB.includes(name), !Object.hasOwn(t.args.properties, "tabId"), name);
+  }
+});
+
+test("ZB-04: anything a tool returns from a page counts as read", async () => {
+  const reads = { wait_for: { seconds: 0, selector: "a" }, scroll: { dy: 1 }, type: { text: "abc" }, key: { keys: "a" }, form_input: { selector: "a", value: "b" },
+    click: { selector: "a" }, hover: { selector: "a" }, find: { query: "x" }, read_tree: {}, console_messages: {}, network_requests: {}, screenshot: {} };
+  for (const [tool, args] of Object.entries(reads)) {
+    const b = await mailAndForum({ confirm: "deny" });
+    assert.ok((await b.call(tool, { tabId: 3, ...args })).ok, tool);
+    const r = await b.call("type", { tabId: 4, text: "abc" });
+    assert.strictEqual(r.error && r.error.code, "REFUSED", tool);
+    assert.deepStrictEqual(b.asked[0].from, ["https://mail.example"], tool);
+  }
+});
+
+test("ZB-04: tabs_list counts as reading each site whose title or URL it shows", async () => {
+  const b = await mailAndForum({ confirm: "deny" });
+  await b.call("tabs_list", {});
+  assert.strictEqual((await b.call("type", { tabId: 4, text: "abc" })).error.code, "REFUSED");
+  assert.deepStrictEqual(b.asked[0].from, ["https://mail.example"]);
+});
+
+test("ZB-04: a tab that changes site while it is captured gives no image", async () => {
+  const b = await mailAndForum({ onCapture: (b2) => { b2.tabs[4].url = "https://other.example/"; } });
+  const r = await b.call("screenshot", { tabId: 4 });
+  assert.strictEqual(r.error && r.error.code, "REFUSED");
+  assert.strictEqual(r.result, undefined);
+});
+
+test("ZB-04: 2,001 sites read: the first still causes a question, and from then on every send asks", async () => {
+  const b = await mailAndForum({ confirm: "allow" });
+  assert.ok((await b.call("read_page", { tabId: 3 })).ok);
+  vm.runInContext(`for (let i = 0; i < 2000; i++) remember(sites.read, "https://s" + i + ".example")`, b.ctx);
+  assert.strictEqual(vm.runInContext(`sites.read.has("https://mail.example")`, b.ctx), true, "nothing was forgotten");
+  assert.ok((await b.call("type", { tabId: 4, text: "abc" })).ok);
+  assert.ok(b.asked[0].from.includes("https://mail.example"));
+  assert.ok((await b.call("type", { tabId: 4, text: "abc" })).ok);
+  assert.strictEqual(b.asked.length, 2, "it can no longer tell what is new, so it asks each time");
+  assert.strictEqual(b.asked[1].full, true);
+});
+
+test("ZB-04: inject_css refuses custom properties and text in content", async () => {
+  const b = await mailAndForum();
+  for (const css of [":root{--x:hello}", "a{color:red;--data : 1}", "a{--x/**/:1}", "a{b{}--x:1}", "@property --x{syntax:'*';inherits:false;initial-value:1}",
+                     "a::before{content:'secret'}", 'a::after{ CONTENT : counter(x) "s" }', "a{content/**/:/**/'s'}", 'a{color:red;font-family:"/*";--x:1;/**/}']) {
+    assert.strictEqual((await b.call("inject_css", { tabId: 4, css })).error?.code, "REFUSED", css);
+  }
+  for (const css of [".block--mod:hover{color:red}", "a{color:var(--page-color)}", "a::before{content:none}", "a::before{content:attr(title)}",
+                     '/* --note: "x" */ a{font-family:"Inter"}']) {
+    assert.ok((await b.call("inject_css", { tabId: 4, css })).ok, css);
+  }
+});
+
+test("ZB-01: hand-armed tabs never ask for their own site, and one approval per pair holds", async () => {
+  const b = await mailAndForum({ confirm: "allow" });
+  for (const tabId of [3, 4]) assert.ok((await b.call("read_page", { tabId })).ok);
+  assert.strictEqual(b.asked.length, 0);
+  assert.ok((await b.call("type", { tabId: 4, text: "a" })).ok);
+  assert.ok((await b.call("scroll", { tabId: 4, dy: 1 })).ok);
+  assert.ok((await b.call("navigate", { tabId: 4, url: "https://forum.example/c/anything" })).ok);
+  assert.strictEqual(b.asked.length, 1);
 });

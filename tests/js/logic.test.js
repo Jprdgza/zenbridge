@@ -258,7 +258,7 @@ test("go-anywhere scope still excludes the add-on store", () => {
 });
 
 test("zbCssProblem: plain styling passes, anything that could fetch or hide a fetch is refused", () => {
-  for (const ok of ["body{color:red}", "p::before{content:'hi'}", "h1{font:16px/1.2 serif}", ".ad{display:none!important}",
+  for (const ok of ["body{color:red}", "p::before{content:none}", "h1{font:16px/1.2 serif}", ".ad{display:none!important}",
                     "@media (max-width:600px){nav{display:none}}", "a{background-image:linear-gradient(red,blue)}"]) {
     assert.strictEqual(L.zbCssProblem(ok), null, ok);
   }
