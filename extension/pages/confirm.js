@@ -2,8 +2,8 @@
 // The window zenbridge opens to ask you before an upload, before Claude moves between public sites and
 // local addresses (ZB-7, ZB-8), opens a site it hasn't used, or could carry data from one site into another
 // (finding 1). Only a real (trusted) pointer click here answers yes: Enter or Space on a
-// focused Allow doesn't (ZB-14), and focus starts on "Don't allow". Allow wakes up after a second, so a click
-// or key press meant for another window can't say yes by accident. Closing the window says no.
+// focused Allow doesn't (ZB-14), and focus starts on "Don't allow". Allow wakes up a second after the window gets
+// focus, so a click or key press meant for another window can't say yes by accident. Closing the window says no.
 const id = location.hash.slice(1);
 const $ = (x) => document.getElementById(x);
 let bg = null;
@@ -19,45 +19,43 @@ function line(text, cls) {
 }
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`);
 
+// Text from Claude or an address, exactly as it is, in a box that scrolls on its own (ZB-07). Characters you couldn't see,
+// or that would reorder the text, are spelled out (\\u202e).
+function box(text) {
+  const p = document.createElement("pre");
+  p.className = "box";
+  p.textContent = String(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\uffff]|[\u{e0000}-\u{e0fff}]/gu,
+    (c) => `\\u${c.codePointAt(0).toString(16).padStart(4, "0")}`);
+  $("body").appendChild(p);
+}
+function names(list, more) {
+  const ul = document.createElement("ul");
+  for (const x of more > 0 ? [...list, `and ${more} more`] : list) {
+    const li = document.createElement("li");
+    li.textContent = String(x);
+    ul.appendChild(li);
+  }
+  $("body").appendChild(ul);
+}
+
 // The sites Claude read that the new action could carry data from.
 function sources(d, intro) {
   const from = Array.isArray(d.from) ? d.from.filter((x) => typeof x === "string") : [];
   if (d.full) line("Claude has read more sites than zenbridge can keep track of, so it asks every time.");
   if (!from.length) return;
   line(intro);
-  const list = document.createElement("ul");
-  for (const f of from) {
-    const li = document.createElement("li");
-    li.textContent = f;
-    list.appendChild(li);
-  }
-  if (d.more > 0) {
-    const li = document.createElement("li");
-    li.textContent = `and ${d.more} more`;
-    list.appendChild(li);
-  }
-  $("body").appendChild(list);
+  names(from, d.more);
 }
 
 // Sites whose frames a screenshot would show (ZB-05).
 function frames(d) {
   if (!Array.isArray(d.frames) || !d.frames.length) return;
   line("This page shows frames from other sites, and Claude would see them:");
-  const list = document.createElement("ul");
-  for (const f of d.frames) {
-    const li = document.createElement("li");
-    li.textContent = String(f);
-    list.appendChild(li);
-  }
-  if (d.moreFrames > 0) {
-    const li = document.createElement("li");
-    li.textContent = `and ${d.moreFrames} more`;
-    list.appendChild(li);
-  }
-  $("body").appendChild(list);
+  names(d.frames, d.moreFrames);
   if (d.localFrames) line("At least one is a local address: it reaches services on your computer or network.");
 }
 
+// Order (ZB-07): the site on its own, then the warnings, then the long part (the address, or what Claude would enter).
 function render(d) {
   if (!d) {
     $("title").textContent = "This question has expired";
@@ -67,7 +65,7 @@ function render(d) {
   }
   if (d.kind === "upload") {
     $("title").textContent = "Let Claude upload files?";
-    line(`To: ${d.origin}`, "site");
+    line(String(d.origin), "site");
     const list = document.createElement("ul");
     for (const f of d.files) {
       const li = document.createElement("li");
@@ -85,9 +83,9 @@ function render(d) {
     line("Claude chose these files. If you didn't ask for this upload, the page may be trying to get them.");
     $("allow").textContent = "Upload";
   } else if (d.kind === "site") {
-    // Finding 1: the whole address, query included, so you can see what would be sent in it.
+    // Finding 1: the whole address, query included, so you can see what would be sent in it (at the end, in a box).
     $("title").textContent = d.here ? "Let Claude use this page?" : d.local ? "Let Claude open a local address?" : "Let Claude open this page?";
-    line(String(d.url || d.origin), "site");
+    line(String(d.origin), "site");
     if (d.newSite) line(d.here ? "Claude's tab is on this site, which you haven't handed it or allowed since it was turned on."
       : "Claude hasn't used this site since it was turned on.");
     if (d.crossing) {
@@ -130,8 +128,27 @@ function render(d) {
   }
   frames(d);
   line("Allow only if you asked Claude to do this.");
+  if (d.kind === "site") box(d.url || d.origin);
+  if (typeof d.text === "string") {
+    line("What Claude would enter (once you allow this pair of sites, it isn't asked about again until Claude is turned off):");
+    box(d.text);
+  }
   $("deny").focus();
-  setTimeout(() => { $("allow").disabled = false; $("allow").tabIndex = -1; }, 1000);
+  window.addEventListener("focus", arm);
+  window.addEventListener("blur", sleep);
+  if (document.hasFocus()) arm();
+}
+
+// Allow wakes up a second after this window has focus, and goes back to sleep when it loses it (ZB-07), so a click meant
+// for another window can't land on it.
+let waking = 0;
+function sleep() {
+  clearTimeout(waking);
+  $("allow").disabled = true;
+}
+function arm() {
+  sleep();
+  waking = setTimeout(() => { $("allow").disabled = false; $("allow").tabIndex = -1; }, 1000);
 }
 
 // A pointer click: a real mouse, pen or touch press has a click count (detail) or a pointerType. A click

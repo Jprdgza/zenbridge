@@ -11,6 +11,12 @@
   "tab_open": [
    {
     "url": "http://localhost:3000/"
+   },
+   {
+    "url": "https://a.example/@user?to=me@b.example#@x"
+   },
+   {
+    "url": "http://[::1]:8080/"
    }
   ],
   "tab_close": [
@@ -328,6 +334,24 @@
    },
    {
     "url": "http://localhost/\n"
+   },
+   {
+    "url": "https://a.example@b.example/"
+   },
+   {
+    "url": "https://b.example\\@a.example/"
+   },
+   {
+    "url": "https://user:pw@a.example/"
+   },
+   {
+    "url": "https://a.example/x\\y"
+   },
+   {
+    "url": "https:///a.example@b.example/"
+   },
+   {
+    "url": "https://a.example/?q=\\"
    }
   ],
   "tab_close": [

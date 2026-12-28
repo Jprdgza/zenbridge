@@ -179,6 +179,22 @@ class LogTest(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout), [want for _, want in cases])           # extension (network log)
         self.assertEqual([zh.zbcore.redact_url(u) for u, _ in cases], [want for _, want in cases])  # host (action log)
 
+    def test_backslash_is_a_slash_so_the_log_names_the_real_site(self):
+        """ZB-10: browsers read https://b.example\\@a.example/ as b.example; so must the log."""
+        self.assertRegex(zh.zbcore.redact_url("https://b.example\\@a.example/"), r"^https://b\.example/")
+        self.assertRegex(zh.zbcore.redact_url("https://b.example\\a?x=1"), r"^https://b\.example/a\?x=1$")
+
+    def test_the_origin_really_opened_is_logged(self):
+        log = zh.ActionLog(self.path)
+        self.addCleanup(lambda: os.close(log.fd))
+        host = zh.Host(None, None, log)
+        for tool, args, result in (("tab_open", {"url": "http://a.example/"}, {"tabId": 5, "armed": True, "note": "", "origin": "https://www.a.example"}),
+                                   ("navigate", {"tabId": 5, "url": "http://a.example/"}, {"tabId": 5, "url": "http://a.example/", "origin": "https://www.a.example"})):
+            req = {"v": 1, "id": rid(), "tool": tool, "args": args}
+            host.call_extension = lambda r, result=result: {"v": 1, "id": r["id"], "ok": True, "result": result}
+            self.assertTrue(host.handle_request(req)["ok"])
+            self.assertEqual(self.lines()[-1]["origin"], "https://www.a.example", tool)
+
     def test_log_rotates_at_the_size_cap(self):
         log = zh.ActionLog(self.path, max_bytes=2000)
         self.addCleanup(lambda: os.close(log.fd))

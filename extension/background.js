@@ -513,16 +513,26 @@ async function checkAddress(n, what, tabUrl) {
   return "local";
 }
 
+// ZB-07: exactly what a call would put into the page, for the question about it.
+function payloadOf(tool, a) {
+  if (tool === "type") return `${a.text}${a.key ? `\n(then presses ${a.key})` : ""}`;
+  if (tool === "key") return `${a.keys}${a.repeat > 1 ? ` (${a.repeat} times)` : ""}`;
+  if (tool === "form_input") return a.value !== undefined ? a.value : a.checked ? "(checks the box)" : "(unchecks the box)";
+  if (tool === "inject_css") return a.clear ? "(removes the CSS it added)" : a.css;
+  return undefined;
+}
+
 // Before a tool touches the page in `ctx`: ask if anything above applies. Returns the tab as it is after the answer.
-async function checkPage(ctx, tool) {
+async function checkPage(ctx, tool, args = {}) {
   const send = !DELIVERS_NOTHING.includes(tool) && tool !== "file_upload";  // file_upload always asks in its own window
   const n = needsOf(ctx.origin, zoneByCache(ctx.origin) === "local", send);
   const what = tool === "click" ? "click on" : send ? "act on" : "use";
   const from = ctx.origin;
   if (tool === "screenshot" && !ctx.tab.discarded) n.frames = await checkFrames(ctx, n.local);
   const frames = ctx.frames;
+  const text = payloadOf(tool, args);
   if (mustAsk(n)) {
-    const sources = { ...(n.from.length || n.full ? { tool, ...sourcesOf(n) } : {}), ...framesOf(n) };
+    const sources = { ...(n.from.length || n.full ? { tool, ...sourcesOf(n), ...(text === undefined ? {} : { text }) } : {}), ...framesOf(n) };
     const ok = await askUser(n.cross
       ? { kind: "cross", origin: n.origin, local: n.local, ...seenZones(), ...(n.newSite ? { newSite: true } : {}), ...sources }
       : n.newSite ? { kind: "site", url: ctx.url, origin: n.origin, local: n.local, newSite: true, crossing: false, longQuery: false,
@@ -660,6 +670,13 @@ const redactHrefs = (tree, origin) => tree.replace(/ href=("(?:[^"\\\n]|\\.){0,6
   } catch (e) { return " href=\"\""; }
 });
 
+// ZB-10: the site a load really ended on, if this tab may show it. A redirect elsewhere is something the site told Claude.
+function openedAt(scope, origin, asked) {
+  if (!origin || !zbInScope(scope, origin)) return {};
+  if (origin !== asked) remember(sites.read, asked);
+  return { origin };
+}
+
 const TOOLS = {
   async tabs_list() {
     const tabs = [];
@@ -713,7 +730,8 @@ const TOOLS = {
       setGrouped(tab.id, true);
       isArmed = true;
     }
-    return { tabId: tab.id, armed: isArmed,
+    const now = await browser.tabs.get(tab.id).catch(() => null);
+    return { tabId: tab.id, armed: isArmed, ...(isArmed && now ? openedAt(armed.get(tab.id), zbOriginOf(now.url), origin) : {}),
       note: isArmed ? "tab opened and armed: you can act on it now"
         : "tab is UNARMED (no session yet): ask the user to click the zenbridge button on a new tab or press Alt+Shift+C" };
   },
@@ -750,14 +768,14 @@ const TOOLS = {
       const shown = zbInScope(ctx.scope, landed);
       if (shown) remember(sites.read, landed);
       const url = shown ? zbRedactUrl(tab.url) : "(a page outside this tab's scope)";
-      return { tabId: ctx.tab.id, url };
+      return { tabId: ctx.tab.id, url, ...openedAt(ctx.scope, landed, landed) };
     }
     if (!zbInScope(ctx.scope, zbOriginOf(a.url))) throw new ZbError("OUT_OF_SCOPE", "target origin is not in this tab's scope", ctx.url);
     await checkDestination(a.url, ctx.url);
     await browser.tabs.update(ctx.tab.id, { url: a.url });
-    await settled(ctx.tab.id, before);
+    const tab = await settled(ctx.tab.id, before);
     throwIfBlocked(ctx.tab.id, ctx.scope, zbOriginOf(a.url), ctx.url);  // it answered with a redirect to a site you haven't allowed
-    return { tabId: ctx.tab.id, url: zbRedactUrl(a.url) };
+    return { tabId: ctx.tab.id, url: zbRedactUrl(a.url), ...openedAt(ctx.scope, zbOriginOf(tab.url), zbOriginOf(a.url)) };
   },
   async reload(a) {
     const todo = [];
@@ -1028,7 +1046,7 @@ async function handleRequest(msg) {
     if (Object.hasOwn(msg.args, "tabId")) ctx = await resolveArmedTab(msg.args.tabId);
     if (ctx && !NO_PAGE.includes(msg.tool)) {
       throwIfBlocked(ctx.tab.id, ctx.scope, ctx.origin, ctx.url);
-      ctx = await checkPage(ctx, msg.tool);
+      ctx = await checkPage(ctx, msg.tool, msg.args);
     }
     if (ctx && msg.tool === "navigate") blocked.delete(ctx.tab.id);  // it asks about its own target
     if (ctx && !TELLS_NOTHING.includes(msg.tool)) remember(sites.read, ctx.origin);

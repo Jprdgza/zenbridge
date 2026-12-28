@@ -9,5 +9,8 @@
   ["https://a.example/users/42/orders/20241118?sort=created_at", "https://a.example/users/42/orders/20241118?sort=created_at"],
   ["https://a.example/docs/getting-started#installation", "https://a.example/docs/getting-started#installation"],
   ["https://a.example/assets/app.3f9a1c.js", "https://a.example/assets/app.3f9a1c.js"],
-  ["http://localhost:3000/app?h=deadbeef0123456789abcdef&n=5", "http://localhost:3000/app?h=REDACTED&n=5"]
+  ["http://localhost:3000/app?h=deadbeef0123456789abcdef&n=5", "http://localhost:3000/app?h=REDACTED&n=5"],
+  ["https://b.example\\@a.example/", "https://b.example/@a.example/"],
+  ["https://a.example@b.example/", "https://b.example/"],
+  ["https://b.example\\x\\y?q=1", "https://b.example/x/y?q=1"]
 ]

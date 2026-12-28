@@ -164,7 +164,9 @@ Requirements:
   keys, clicking, hovering, dragging, scrolling, restyling or resizing. Links a
   site showed on its own pages can be followed back to it without asking. Web
   pages can't see or click that window, only a mouse click on Allow says yes,
-  and no answer within 60 seconds counts as no.
+  and no answer within 60 seconds counts as no. When the question is about
+  entering something, it shows the exact text. It asks once per pair of sites, so
+  later text on the same pair isn't shown.
 - **To browse in a tab you handed to Claude, take it back first** (click the
   toolbar button). While Claude has the tab, page loads to a site you haven't
   allowed are stopped, including links you click and redirects such as a

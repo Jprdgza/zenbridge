@@ -292,7 +292,7 @@
       "type": "string",
       "minLength": 8,
       "maxLength": 2048,
-      "pattern": "^https?://[!-~]+$"
+      "pattern": "^https?://(?![/?#]|[^/?#]*@)[!-\\[\\]-~]+$"
      }
     }
    },
@@ -316,6 +316,10 @@
      "note": {
       "type": "string",
       "maxLength": 300
+     },
+     "origin": {
+      "type": "string",
+      "maxLength": 2048
      }
     }
    },
@@ -391,7 +395,7 @@
       "type": "string",
       "minLength": 8,
       "maxLength": 2048,
-      "pattern": "^https?://[!-~]+$"
+      "pattern": "^https?://(?![/?#]|[^/?#]*@)[!-\\[\\]-~]+$"
      },
      "history": {
       "type": "string",
@@ -416,6 +420,10 @@
       "maximum": 2147483647
      },
      "url": {
+      "type": "string",
+      "maxLength": 2048
+     },
+     "origin": {
       "type": "string",
       "maxLength": 2048
      }

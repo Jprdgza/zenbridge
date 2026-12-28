@@ -154,7 +154,9 @@ def redact_url(url):
     segments, query values and fragments -> REDACTED."""
     if not isinstance(url, str):
         return url
-    m = URL_PARTS.match(url)
+    # Browsers read "\\" before the query as "/", so https://b.example\\@a.example/ is b.example (ZB-10).
+    cut = re.search(r"[?#]|$", url).start()
+    m = URL_PARTS.match(url[:cut].replace("\\", "/") + url[cut:])
     if not m:
         return "<non-http url>"
     scheme, authority, path, query, frag = m.groups()

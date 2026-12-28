@@ -28,6 +28,13 @@ Fixes from a second security review.
   image. In go-anywhere mode it asks before showing frames from sites you
   haven't allowed. This needs the new **webNavigation** permission, so the
   browser asks you to accept it when the add-on updates.
+- **Clearer Allow window.** The site comes first, then the reasons, then the full
+  address or the exact text Claude would enter, in a box of its own; the buttons
+  never scroll away. Allow wakes up one second after the window has focus, and
+  sleeps again when it loses it.
+- **Addresses that disguise their site are refused:** any `\` or `user@` part.
+  `tab_open` and `navigate` report the site that really opened, and the log has
+  it too.
 - **Releases can be verified.** Each released file now has build provenance:
   `gh attestation verify <file> --repo Jprdgza/zenbridge`. The build tools'
   known advisories are patched, or named with a reason and an end date in

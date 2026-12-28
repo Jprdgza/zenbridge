@@ -1,0 +1,55 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>running</title>
+<!-- ZB-07: the real Allow window at its real size (480x380): the site, the warnings and both buttons stay in view whatever
+     the address or text, and Allow wakes up only a second after the window has focus. Run with tests/browser/run_overlay.py. -->
+<style>body{font:16px monospace;margin:0;padding:10px;background:#fff} #out{white-space:pre} iframe{width:480px;height:380px;border:0}</style></head>
+<body><div id="frames"></div><div id="out"></div>
+<script>
+(async () => {
+  const out = [], check = (name, cond) => out.push((cond ? "PASS " : "FAIL ") + name);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const base = new URL("../../extension/pages/", location.href).href;
+  const html = await (await fetch(base + "confirm.html")).text();
+  async function show(details) {
+    const stub = `<base href="${base}"><script>window.browser = { runtime: { getBackgroundPage: async () => ({
+      zbConfirmDetails: () => ${JSON.stringify(JSON.stringify(details)).replace(/</g, "\\u003c")}, zbConfirmAnswer: () => {} }) } };<\/script>`;
+    const f = document.createElement("iframe");
+    f.src = URL.createObjectURL(new Blob([html.replace("<head>", "<head>" + stub)], { type: "text/html" })) + "#" + "a".repeat(32);
+    document.getElementById("frames").replaceChildren(f);
+    await new Promise((r) => { f.onload = r; });
+    await sleep(200);
+    return f;
+  }
+  const inView = (el, box) => { const r = el.getBoundingClientRect(); return r.height > 5 && r.top >= 0 && r.bottom <= box && r.left >= 0 && r.right <= 480; };
+  const many = Array.from({ length: 20 }, (_, i) => `https://site-number-${i}.example`);
+  const cases = {
+    "2,000-character address": { kind: "site", url: "https://site.example/" + "a".repeat(1979), origin: "https://site.example", newSite: true,
+      crossing: true, longQuery: true, unresolved: true, from: ["https://mail.example"], more: 0 },
+    "10,000 characters typed": { kind: "send", tool: "type", origin: "https://site.example", from: ["https://mail.example"], more: 0, text: "word\n".repeat(2000) },
+    "20 sources and 20 frames": { kind: "cross", origin: "https://site.example", local: true, seenPublic: true, newSite: true, tool: "click", from: many, more: 9, frames: many, moreFrames: 3 },
+    "ten files": { kind: "upload", origin: "https://site.example", files: many.slice(0, 10).map((x) => ({ name: x.slice(8), folder: "~/Downloads", bytes: 5, modified: 1764900000, detected: "text" })) },
+  };
+  try {
+    for (const [name, d] of Object.entries(cases)) {
+      const f = await show(d), doc = f.contentDocument;
+      for (const id of ["title", "deny", "allow"]) check(`${name}: #${id} in view`, inView(doc.getElementById(id), 380));
+      check(`${name}: the site is in view, first`, inView(doc.querySelector("#body > :first-child"), 380) && doc.querySelector("#body > :first-child").textContent === d.origin);
+      check(`${name}: the window itself doesn't scroll`, doc.documentElement.scrollHeight <= 380 && doc.documentElement.scrollWidth <= 480);
+      const box = doc.querySelector(".box");
+      if (box) check(`${name}: the long text scrolls in its own box`, box.scrollHeight > box.clientHeight && box.clientHeight >= 30 && box.scrollWidth <= box.clientWidth + 1);
+    }
+    const f = await show(cases["ten files"]), allow = f.contentDocument.getElementById("allow");
+    f.blur(); window.focus();
+    await sleep(1300);
+    const asleep = allow.disabled;
+    f.contentWindow.focus();
+    const now = allow.disabled;
+    await sleep(1300);
+    if (f.contentDocument.hasFocus()) check("Allow sleeps without focus, and wakes a second after focus", asleep && now && !allow.disabled);
+    else { out.push("INFO this browser has no focus to give, so the wake-up can't be tried here"); check("Allow stays asleep without focus", asleep && allow.disabled); }
+  } catch (e) { out.push("FAIL exception " + e); }
+  document.getElementById("out").textContent = out.join("\n");
+  document.title = out.every((l) => !l.startsWith("FAIL")) ? "ALLPASS" : "FAILED";
+  if (location.search.includes("report")) fetch("/result", { method: "POST", body: document.title + "\n" + out.join("\n") }).catch(() => {});
+})();
+</script></body></html>

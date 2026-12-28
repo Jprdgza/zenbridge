@@ -213,6 +213,8 @@ class Host:
             res = resp["result"]
             if req["tool"] == "tab_open":
                 extra["openedTabId"] = res["tabId"]
+            if req["tool"] in ("tab_open", "navigate") and res.get("origin"):  # where it really went (ZB-10)
+                extra["origin"] = res["origin"]
             if req["tool"] == "reload":
                 extra["reloadedTabIds"] = res["reloaded"]
             if req["tool"] == "file_upload":  # where the files went, and how much (never the content)

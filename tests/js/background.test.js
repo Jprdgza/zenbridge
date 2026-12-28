@@ -1159,7 +1159,8 @@ test("finding 1: read tab A, then type, fill, press keys or click in tab B: asks
                               ["key", { keys: "Enter" }], ["click", { selector: "button" }]]) {
     const r = await b.call(tool, { tabId: 4, ...args });
     assert.strictEqual(r.error && r.error.code, "REFUSED", tool);
-    assert.deepStrictEqual(b.asked.at(-1), { kind: "send", tool, origin: "https://news.example", from: ["https://github.com"], more: 0 });
+    assert.deepStrictEqual(b.asked.at(-1), { kind: "send", tool, origin: "https://news.example", from: ["https://github.com"], more: 0,
+      ...(tool === "click" ? {} : { text: args.text || args.value || args.keys }) });
   }
   assert.ok(!b.calls.some((c) => c[0] === "exec" && c[1] === 4 && ["zbType", "zbClick"].includes(c[2])), "nothing reached tab B");
   assert.ok(!b.calls.some((c) => c[0] === "exec" && c[1] === 4 && ["key", "form"].includes(c[4] && c[4].op)));
@@ -1620,4 +1621,28 @@ test("ZB-05: go-anywhere: a localhost frame in a public page is a crossing; othe
 test("ZB-05: if the browser can't list the frames, there is no screenshot", async () => {
   const b = await mailAndForum({ frames: () => null });
   assert.strictEqual((await b.call("screenshot", { tabId: 4 })).error.code, "REFUSED");
+});
+
+// ------------------------------------------------------------ ZB-07, ZB-10: what the window shows, and where a load really went
+test("ZB-07: the send question carries the exact text of type, form_input, key and inject_css", async () => {
+  const b = await mailAndForum({ confirm: "deny" });
+  await b.call("read_page", { tabId: 3 });
+  for (const [tool, args, text] of [["type", { text: "the mail says 42", key: "Enter" }, "the mail says 42\n(then presses Enter)"],
+    ["form_input", { selector: "#q", value: "abc" }, "abc"], ["form_input", { selector: "#q", checked: true }, "(checks the box)"],
+    ["key", { keys: "a b", repeat: 3 }, "a b (3 times)"], ["inject_css", { css: "a{color:red}" }, "a{color:red}"],
+    ["click", { selector: "a" }, undefined]]) {
+    await b.call(tool, { tabId: 4, ...args });
+    assert.strictEqual(b.asked.at(-1).text, text, tool);
+  }
+});
+
+test("ZB-10: tab_open and navigate say which site really opened", async () => {
+  const b = load({ goAnywhere: true, page: everyOp, onLoad: (b2, id, url) => { if (url.endsWith("/go")) b2.tabs[id].url = "https://forum.example/home"; } });
+  b.tabs[3] = { url: "https://mail.example/inbox", title: "Inbox", windowId: 1 };
+  await b.click(3);
+  assert.strictEqual((await b.call("navigate", { tabId: 3, url: "https://mail.example/go" })).result.origin, "https://forum.example");
+  assert.strictEqual((await b.call("tab_open", { url: "https://mail.example/a" })).result.origin, "https://mail.example");
+  for (const url of ["https://a.example@b.example/", "https://b.example\\@a.example/"]) {
+    assert.strictEqual((await b.call("tab_open", { url })).error.code, "INVALID", url);
+  }
 });

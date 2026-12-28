@@ -34,6 +34,17 @@ jobs:
       - name: Schema is in sync
         run: python3 gen_schema.py && git diff --exit-code extension/schema.js
 
+  # The overlay, field and Allow-window pages in a real Firefox (preinstalled on the runner), headless.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Browser tests
+        run: python3 tests/browser/run_overlay.py "$(command -v firefox)"
+
   lint:
     runs-on: ubuntu-latest
     steps:

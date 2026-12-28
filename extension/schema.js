@@ -1076,7 +1076,7 @@ const ZB_SCHEMA = {
      "url": {
       "maxLength": 2048,
       "minLength": 8,
-      "pattern": "^https?://[!-~]+$",
+      "pattern": "^https?://(?![/?#]|[^/?#]*@)[!-\\[\\]-~]+$",
       "type": "string"
      }
     },
@@ -1100,6 +1100,10 @@ const ZB_SCHEMA = {
    "result": {
     "additionalProperties": false,
     "properties": {
+     "origin": {
+      "maxLength": 2048,
+      "type": "string"
+     },
      "tabId": {
       "maximum": 2147483647,
       "minimum": 0,
@@ -1778,7 +1782,7 @@ const ZB_SCHEMA = {
      "url": {
       "maxLength": 2048,
       "minLength": 8,
-      "pattern": "^https?://[!-~]+$",
+      "pattern": "^https?://(?![/?#]|[^/?#]*@)[!-\\[\\]-~]+$",
       "type": "string"
      }
     },
@@ -1796,6 +1800,10 @@ const ZB_SCHEMA = {
      },
      "note": {
       "maxLength": 300,
+      "type": "string"
+     },
+     "origin": {
+      "maxLength": 2048,
       "type": "string"
      },
      "tabId": {
