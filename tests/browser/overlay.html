@@ -10,6 +10,9 @@
   const check = (name, cond) => out.push((cond ? "PASS " : "FAIL ") + name);
   const show = () => zbShow({ kind: "glow" }, O);
   const host = () => document.getElementById("zenbridge-overlay");
+  // A hostile page listens on window before zenbridge ever runs, so it can stop zenbridge from hearing about these.
+  const hushed = new Set();
+  for (const t of ["beforetoggle", "toggle"]) window.addEventListener(t, (e) => { if (hushed.has(e.target)) e.stopImmediatePropagation(); }, true);
   try {
     check("popover+checkVisibility supported", typeof HTMLElement.prototype.showPopover === "function" && typeof Element.prototype.checkVisibility === "function");
     check("initial visible", show().visible === true);
@@ -62,7 +65,7 @@
     check("ZB-11 ... and the action goes ahead", zbReadText({ maxChars: 10 }, O, true).ok === true);
     c1.hidePopover();
     const c2 = mk();
-    for (const t of ["beforetoggle", "toggle"]) window.addEventListener(t, (e) => { if (e.target === c2) e.stopImmediatePropagation(); }, true);
+    hushed.add(c2);
     check("ZB-11 cue says visible (2)", show().visible === true);
     setTimeout(() => c2.showPopover(), 0);
     await wait(60);
@@ -82,6 +85,42 @@
     show(); const f0 = globalThis.__zbOverlay.fights.length; d2.showModal(); await wait(30);
     check("ZB-11 modal opened while acting: overlay re-shown (counted as a fight)", globalThis.__zbOverlay.fights.length > f0 && host().matches(":popover-open"));
     d2.close();
+    // ZB-06: opaque covers that hit testing (pointer-events:none) and events (shadow root, stopped at window) don't show.
+    const inShadow = () => {
+      const h = document.createElement("div"); document.body.appendChild(h);
+      const c = document.createElement("div"); c.popover = "manual"; h.attachShadow({ mode: "closed" }).appendChild(c); return c;
+    };
+    const stopped = () => {
+      const c = document.createElement("div"); c.popover = "manual"; document.body.appendChild(c);
+      hushed.add(c);
+      return c;
+    };
+    const order = [];  // the order things entered the top layer
+    const realShow = HTMLElement.prototype.showPopover;
+    HTMLElement.prototype.showPopover = function () { realShow.call(this); order.push(this); };
+    for (const [how, make] of [["in a shadow root", inShadow], ["with its events stopped", stopped]]) {
+      for (const modal of [false, true]) {
+        const name = `ZB-06 see-through cover ${how}${modal ? ", modal open" : ""}`;
+        globalThis.__zbOverlay.fights = [];
+        const d = document.createElement("dialog"); document.body.appendChild(d);
+        if (modal) d.showModal();
+        const c = make();
+        c.style.cssText = "inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;background:red;border:0;pointer-events:none";
+        await wait(20); show(); c.showPopover(); await wait(40);
+        check(`${name}: was on top, unseen`, order.at(-1) === c);
+        const r = zbReadText({ maxChars: 10 }, O, true);
+        check(`${name}: the action runs with the overlay above it`, r.ok === true && order.at(-1) === host() && host().matches(":popover-open"));
+        c.hidePopover(); if (modal) d.close();
+        d.remove();
+      }
+    }
+    HTMLElement.prototype.showPopover = realShow;
+    const veto = (e) => { if (e.target === host() && e.newState === "open") e.preventDefault(); };
+    show(); window.addEventListener("beforetoggle", veto, true);
+    const vetoed = zbReadText({ maxChars: 10 }, O, true);
+    window.removeEventListener("beforetoggle", veto, true);
+    check("ZB-06 a page that cancels the re-opening gets no action", vetoed.ok === false && vetoed.code === "REFUSED");
+    globalThis.__zbOverlay.tampered = false; show();
     // reset fights for the tests below (a fresh page would start at zero)
     globalThis.__zbOverlay.fights = [];
     const fighter = new MutationObserver(() => { if (host() && host().style.display !== "none") host().style.display = "none"; });

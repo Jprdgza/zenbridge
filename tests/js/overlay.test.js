@@ -20,9 +20,15 @@ function fakePage() {
         && !(type === "attributes" && opts.attributeFilter && !opts.attributeFilter.includes(name)))) ob.queue({ target, type, attributeName: name });
     }
   };
-  const listeners = [];
+  // Capture phase: window first, then the document, in the order they were added. Events from inside a shadow root
+  // (el.shadowed) stay there: toggle events aren't composed.
+  const listeners = [], winListeners = [];
   const fire = (type, target, newState) => {
-    for (const [t, fn] of listeners) if (t === type) fn({ type, target, newState });
+    if (target.shadowed) return;
+    let stopped = false, cancelled = false;
+    const ev = { type, target, newState, stopImmediatePropagation() { stopped = true; }, preventDefault() { cancelled = true; } };
+    for (const [t, fn] of [...winListeners, ...listeners]) if (t === type && !stopped) fn(ev);
+    return cancelled;
   };
   class Style {
     constructor(owner) { this.owner = owner; this.m = new Map(); }
@@ -55,7 +61,7 @@ function fakePage() {
     // Like the real thing: beforetoggle fires synchronously before it opens, toggle in a later task.
     showPopover() {
       if (this.getAttribute("popover") === null || !this.isConnected || this.open) throw new Error("InvalidStateError");
-      fire("beforetoggle", this, "open");
+      if (fire("beforetoggle", this, "open")) return;  // cancelable when opening
       this.open = true; doc.topLayer.push(this);
       setImmediate(() => fire("toggle", this, "open"));
     }
@@ -108,6 +114,7 @@ function fakePage() {
   const ctx = vm.createContext({ location: { origin: O }, document, MutationObserver, innerWidth: 800, innerHeight: 600,
     setTimeout: () => 0, clearTimeout: () => {}, Date, queueMicrotask });
   ctx.window = ctx;
+  ctx.addEventListener = (type, fn, capture) => { if (capture === true) winListeners.push([type, fn]); };
   vm.runInContext(SRC, ctx);
   const host = () => html.children.find((c) => c.id === "zenbridge-overlay");
   return { ctx, doc, document, html, body, El, MutationObserver, host, show: (a = { kind: "glow" }) => ctx.zbShow(a, O) };
@@ -345,4 +352,59 @@ test("finding 5: a custom element over the overlay is named only as custom-eleme
   assert.strictEqual(r.visible, false);
   assert.ok(!/ignore/i.test(JSON.stringify(r)), JSON.stringify(r));
   assert.match(String(r.why), /a custom-element element is on top/);
+});
+
+// ---------------------------------------------------------------- ZB-06: covers hit testing and events can't see
+const seeThrough = (p, how) => {
+  const c = cover(p);
+  c.style.setProperty("pointer-events", "none");
+  if (how === "shadow") c.shadowed = true;
+  if (how === "stopped") {
+    for (const t of ["beforetoggle", "toggle"]) p.ctx.addEventListener(t, (e) => { if (e.target === c) e.stopImmediatePropagation(); }, true);
+  }
+  return c;
+};
+for (const how of ["shadow", "stopped"]) {
+  for (const modal of [false, true]) {
+    test(`ZB-06: an opaque pointer-events:none popover (${how}${modal ? ", modal open" : ""}) is under the overlay when Claude acts, and after`, async () => {
+      const p = fakePage();
+      const c = seeThrough(p, how);  // the page's listeners were there first
+      if (modal) { const d = new p.El("DIALOG"); p.body.appendChild(d); d.showModal(); }
+      p.show();
+      c.showPopover();
+      await settle();
+      assert.strictEqual(p.doc.topLayer.at(-1), c, "nothing told zenbridge about it");
+      let during = null;
+      p.document.querySelectorAll = () => { during = p.doc.topLayer.at(-1); return []; };
+      p.body.innerText = "page text"; p.document.title = "t";
+      assert.strictEqual(p.ctx.zbReadText({ maxChars: 100 }, O, true).ok, true);
+      assert.strictEqual(during, p.host(), "on top while the action runs");
+      const r = p.ctx.__zbOverlay.after((() => { c.hidePopover(); c.showPopover(); return { ok: true }; })());
+      assert.strictEqual(r.ok, true);
+      assert.strictEqual(p.doc.topLayer.at(-1), p.host(), "and put back on top after an action that opened it again");
+    });
+  }
+}
+
+test("ZB-06: a page that cancels the overlay's re-opening gets no action, modal or not", () => {
+  for (const modal of [false, true]) {
+    const p = fakePage();
+    p.show();
+    if (modal) { const d = new p.El("DIALOG"); p.body.appendChild(d); d.showModal(); }
+    p.ctx.addEventListener("beforetoggle", (e) => { if (e.target === p.host() && e.newState === "open") e.preventDefault(); }, true);
+    const r = readGuarded(p);
+    assert.strictEqual(r.code, "REFUSED");
+    assert.strictEqual(r.text, undefined);
+  }
+});
+
+test("ZB-06: popovers are watched from window, ahead of the page's document listeners", async () => {
+  const p = fakePage();
+  p.show();
+  const c = cover(p);
+  p.document.addEventListener("toggle", (e) => e.stopImmediatePropagation(), true);
+  p.document.addEventListener("beforetoggle", (e) => e.stopImmediatePropagation(), true);
+  c.showPopover();
+  await settle();
+  assert.strictEqual(p.doc.topLayer.at(-1), p.host());
 });

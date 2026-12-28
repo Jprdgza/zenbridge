@@ -38,6 +38,10 @@ Fixes from a second security review.
 - **The first load of a tab Claude opens is guarded** like every later one: a
   redirect to a site you haven't allowed, or an answer from a local address, is
   stopped and the tab closed.
+- **The activity overlay is always put back on top right before an action,**
+  so covers that clicks pass through no longer hide it. The toolbar badge says
+  WORK while Claude uses a tab: a page can still draw over the overlay between
+  actions, but never over the toolbar.
 - **Releases can be verified.** Each released file now has build provenance:
   `gh attestation verify <file> --repo Jprdgza/zenbridge`. The build tools'
   known advisories are patched, or named with a reason and an end date in

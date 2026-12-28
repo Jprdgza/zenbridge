@@ -61,8 +61,11 @@ anything (`url()`, `@import`, ...), sets custom properties or puts text in
 While Claude works in a tab you'll see a soft purple glow, a "Claude is working
 in this tab" label, and a cursor that moves to whatever it clicks, types into
 or scrolls (colors from [Catppuccin](https://catppuccin.com)). Its tabs are
-kept in a **Claude** tab group. A page can't hide that overlay: Claude won't act
-on a page that hides or covers it.
+kept in a **Claude** tab group. A page can't easily hide that overlay: it is put
+back on top right before every action, and Claude won't act where that fails. But
+it is drawn inside the page, so between actions a page can still cover it. The
+reliable sign is the toolbar button, where pages can't draw: its badge says
+**WORK** while Claude is using the tab and for five seconds after.
 
 ## Install
 
@@ -240,9 +243,10 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
   hasn't used yet, and moving data from one site to another wait for your
   click in a zenbridge window, which neither web pages nor the MCP server can
   answer. The "Claude is working" overlay lives in the browser's top layer and
-  is checked inside each action, right before and right after it, so a page
-  can't slip a cover over it in between; a page that hides or covers it gets no
-  actions.
+  is put back on top and checked inside each action, right before and right
+  after it; a page that is caught hiding or covering it gets no actions. Between
+  actions a page can still draw over it, so trust the **WORK** badge on the
+  toolbar button, not the page.
 - Local addresses are recognised by address, not just by name: private and
   link-local ranges, IPv4-mapped IPv6, `.local`/`.internal`/`.lan` names, names
   whose DNS answer is local, and sites served from a local address (DNS

@@ -16,6 +16,7 @@ const TITLES = {
   "": "zenbridge: click to arm this tab for Claude",
   ON: "zenbridge: ARMED - click to disarm",
   "!!": "zenbridge: armed but OUT OF SCOPE (Claude is blocked) - click to disarm, Shift+click to add this site",
+  WORK: "zenbridge: Claude is WORKING in this tab right now - click to take it back",
   "II": "zenbridge: Claude is PAUSED after too many actions in a short time - click to let it continue",
 };
 const ignore = () => {};
@@ -163,8 +164,26 @@ function setGlobalBadge() {
       : "zenbridge: click to arm this tab, or click on a new tab / Alt+Shift+C to turn Claude on" }).catch(ignore);
 }
 
+// ZB-06: tabs Claude is using right now, or was in the last 5 seconds. A page can draw over anything inside the page, but
+// not over the toolbar, so the badge says it too, whatever the activity setting.
+const working = new Map();  // tabId -> timer that ends it (0 while a call runs)
+function startWork(tabId, url) {
+  clearTimeout(working.get(tabId));
+  working.set(tabId, 0);
+  setBadge(tabId, url);
+}
+function endWork(tabId) {
+  if (!working.has(tabId)) return;
+  clearTimeout(working.get(tabId));
+  working.set(tabId, setTimeout(() => {
+    working.delete(tabId);
+    browser.tabs.get(tabId).then((t) => setBadge(tabId, t.url), ignore);
+  }, 5000));
+}
+
 function setBadge(tabId, url) {
   const b = paused && armed.has(tabId) ? { text: "II", color: ZB_COLORS.warn } : zbBadge(armed.get(tabId), url);
+  if (b.text === "ON" && working.has(tabId)) b.text = "WORK";
   // null falls back to the global badge (session indicator) for unarmed tabs
   browser.browserAction.setBadgeText({ tabId, text: b.text || null }).catch(ignore);
   browser.browserAction.setTitle({ tabId, title: b.text ? TITLES[b.text] : null }).catch(ignore);
@@ -274,6 +293,8 @@ function clearCss(tabId) {
 }
 
 function forgetTab(tabId) {
+  clearTimeout(working.get(tabId));
+  working.delete(tabId);
   pending.delete(tabId);
   injectedCss.delete(tabId);
   consoleTabs.delete(tabId);
@@ -283,6 +304,8 @@ function forgetTab(tabId) {
 
 function disarm(tabId) {
   armed.delete(tabId);
+  clearTimeout(working.get(tabId));
+  working.delete(tabId);
   consoleTabs.delete(tabId);
   net.delete(tabId);
   blocked.delete(tabId);
@@ -1074,6 +1097,7 @@ async function handleRequest(msg) {
     }
     if (ctx && msg.tool === "navigate") blocked.delete(ctx.tab.id);  // it asks about its own target
     if (ctx && !TELLS_NOTHING.includes(msg.tool)) remember(sites.read, ctx.origin);
+    if (ctx) startWork(ctx.tab.id, ctx.url);
     const kind = ctx && CUES[msg.tool];
     if (kind) {
       const a = msg.tool === "drag" ? msg.args.from : msg.args;
@@ -1088,6 +1112,8 @@ async function handleRequest(msg) {
   } catch (e) {
     if (e instanceof ZbError) return fail(e.code, e.message, e.tabUrl);
     return fail("INTERNAL", (e && e.message) || "error", ctx && ctx.url);
+  } finally {
+    if (ctx) endWork(ctx.tab.id);
   }
 }
 

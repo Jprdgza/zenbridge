@@ -1693,3 +1693,20 @@ test("ZB-08: once the tab isn't Claude's (no permission, or turned off meanwhile
   assert.strictEqual(r.ok && r.result.armed, false);
   assert.strictEqual(off.armed().size, 0);
 });
+
+// ------------------------------------------------------------ ZB-06: the toolbar says so too, where no page can draw
+test("ZB-06: the badge says WORK while Claude uses a tab, even with activity cues off, and never on a refused call", async () => {
+  for (const stored of [undefined, { showActivity: false }]) {
+    const b = load({ page: everyOp, stored });
+    await b.click(1);
+    const at = b.calls.length;
+    assert.ok((await b.call("read_page", { tabId: 1 })).ok);
+    const badge = b.calls.findIndex((c, i) => i >= at && c[0] === "badge" && c[1] === 1 && c[2] === "WORK");
+    const read = b.calls.findIndex((c) => c[0] === "exec" && c[2] === "zbReadText");
+    assert.ok(badge > 0 && badge < read, "before the page is touched");
+    await b.click(1);
+    assert.strictEqual(b.calls.filter((c) => c[0] === "badge" && c[1] === 1).at(-1)[2], null, "gone when you take the tab back");
+    await b.call("read_page", { tabId: 1 });
+    assert.strictEqual(b.calls.filter((c) => c[0] === "badge" && c[2] === "WORK").length, 1);
+  }
+});

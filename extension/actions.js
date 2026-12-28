@@ -300,7 +300,7 @@ function zbShow(a, expectedOrigin) {
     o.obs.observe(de, { childList: true });
     o.obs.observe(o.host, { attributes: true });
   };
-  if (!o || o.v !== 2) {
+  if (!o || o.v !== 3) {
     if (o && o.obs) { o.obs.disconnect(); if (o.watch) o.watch.disconnect(); }
     const stale = document.getElementById("zenbridge-overlay");
     if (stale) stale.remove();
@@ -331,7 +331,7 @@ function zbShow(a, expectedOrigin) {
     for (const [k, v] of [["d", "M3 2l7 19 2.6-7.4L20 11z"], ["fill", ACCENT], ["stroke", CRUST], ["stroke-width", "1.5"], ["stroke-linejoin", "round"]]) path.setAttribute(k, v);
     svg.appendChild(path);
     cursor.appendChild(svg);
-    o = globalThis.__zbOverlay = { v: 2, host, root, glow, pill, box, cursor, timer: 0, hidden: false, active: false,
+    o = globalThis.__zbOverlay = { v: 3, host, root, glow, pill, box, cursor, timer: 0, hidden: false, active: false,
       fights: [], tampered: false };
     // A page that keeps undoing it (more than 20 times in 2 s) is marked tampered instead of fighting forever,
     // and every later action on it is refused.
@@ -350,15 +350,16 @@ function zbShow(a, expectedOrigin) {
       if (!o.active || o.hidden || e.target === o.host || (e.newState && e.newState !== "open")) return;
       reshow();
     };
-    for (const t of ["beforetoggle", "toggle"]) document.addEventListener(t, onToggle, true);
+    for (const t of ["beforetoggle", "toggle"]) window.addEventListener(t, onToggle, true);
     o.watch = new MutationObserver((recs) => {
       if (o.active && !o.hidden && recs.some((r) => r.target.localName === "dialog" && r.target.hasAttribute("open"))) reshow();
     });
     o.watch.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["open"] });
     // Why it isn't showing on top right now, or "" if it is: in the top layer, rendered (checkVisibility), and
     // the topmost thing at the centre and near each corner (the glow takes hits only for this synchronous check).
-    // While a modal <dialog> is open everything outside it is inert, so hit testing can't see the overlay; it is
-    // re-opened after any dialog, so it is above it in the top layer anyway.
+    // Hit testing is only a second opinion: it can't see a cover with pointer-events:none, and while a modal <dialog>
+    // is open it can't see the overlay either (everything outside the dialog is inert). What puts the overlay on top is
+    // re-opening it, which o.before and o.after always do (ZB-06).
     o.covered = () => {
       let why = o.tampered ? "the page keeps undoing it" : !o.host.isConnected ? "it was removed"
         : !o.host.matches(":popover-open") ? "it is not in the top layer"
@@ -385,8 +386,14 @@ function zbShow(a, expectedOrigin) {
     // Called first thing inside an action's injected function. Strict: the cue put it on top moments ago, so
     // anything above it now was put there by the page during the pause. Put it back, count it, and don't act.
     o.before = () => {
-      const why = o.hidden ? "it is hidden" : o.covered();
-      if (!why) return null;
+      let why = o.hidden ? "it is hidden" : o.covered();
+      if (!why) {
+        // ZB-06: whatever the check above can't see, the overlay is on top now: the last thing opened in the top layer
+        // is above the rest, and no page code runs between this and the action. If the page stopped it opening, don't act.
+        apply();
+        why = o.covered();
+        if (!why) return null;
+      }
       if (!o.tampered && !o.hidden && o.fight()) apply();
       return refuse(`the page covered zenbridge's activity overlay just before the action (${why}), so Claude didn't act`);
     };
@@ -396,7 +403,7 @@ function zbShow(a, expectedOrigin) {
     o.after = (res) => {
       const finish = (r) => {
         let why = o.covered();
-        if (why && !o.tampered && o.fight()) { apply(); why = o.covered(); }
+        if (!o.tampered && !o.hidden && (!why || o.fight())) { apply(); why = o.covered(); }  // always back on top (ZB-06)
         if (!why) return r;
         o.tampered = true;
         return refuse(`the page covered zenbridge's activity overlay during the action (${why}); the action may have run, `

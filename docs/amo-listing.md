@@ -20,7 +20,7 @@ You stay in control:
 - It doesn't read or fill sensitive fields such as passwords, one-time codes, card numbers, PINs, bank account numbers, recovery codes, API keys and tokens (best effort, recognised by field type, name and label), never runs arbitrary JavaScript and never reads cookies or storage.
 - Every file upload waits for you to click Allow in a zenbridge window that shows the files and the site receiving them. Keys, credentials and hidden files are always refused.
 - Claude asks before it moves between public websites and local addresses like localhost, before it opens or uses a site you haven't handed it or allowed (showing the whole address), and before it does anything on one site that could carry what it read on another.
-- While Claude works, the tab shows a glow, a "Claude is working in this tab" label and a moving cursor, so you can see what it's doing. Pages can't hide it: Claude won't act on a page that does.
+- While Claude works, the tab shows a glow, a "Claude is working in this tab" label and a moving cursor, so you can see what it's doing. Pages can't easily hide it, and the toolbar button says WORK too, where pages can't draw.
 
 Setup: this add-on needs the zenbridge companion app (Python 3.10+, macOS or Linux) and Claude Code. Install instructions: https://github.com/Jprdgza/zenbridge#install. Without it, the toolbar button shows a "!" and the settings page explains what's missing.
 
