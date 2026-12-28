@@ -4,7 +4,7 @@ Each version here is a tagged release on GitHub. Its `.xpi` is signed by
 addons.mozilla.org when the release job has AMO keys; otherwise the release
 carries an unsigned build, which is signed by uploading it to addons.mozilla.org.
 
-## [1.5.6] - Unreleased
+## [1.5.6] - 2026-12-28
 
 Fixes from a second security review.
 

@@ -111,7 +111,7 @@ Requirements:
    the release you installed, not `main`, so both halves match:
 
    ```bash
-   git clone --branch v1.5.5 --depth 1 https://github.com/Jprdgza/zenbridge.git
+   git clone --branch v1.5.6 --depth 1 https://github.com/Jprdgza/zenbridge.git
    ```
 
    ```bash
