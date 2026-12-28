@@ -75,6 +75,7 @@ function render(d) {
       line(d.local ? "This is a local address: it reaches services on your computer or network."
         : "Claude has worked on local addresses since it was turned on, and this is a public site.");
     }
+    if (d.unresolved) line("Address not checked yet: zenbridge looks up where this name points only after you allow it, and asks again if that is a local address.");
     if (d.longQuery) line("The address carries a lot of extra text after the ? or #. That is a common way to send data to a site.");
     sources(d, d.here ? "What Claude does here could include what it read on:" : "The text in this address could include what Claude read on:");
     $("allow").textContent = d.here ? "Allow" : "Open";

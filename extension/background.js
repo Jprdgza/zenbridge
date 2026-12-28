@@ -98,6 +98,13 @@ function zoneByCache(origin) {
   const hit = dnsSeen.get(host);
   return hit && hit.local ? "local" : "public";
 }
+// Has this site's address been checked? Yes for literals, names that are local anyway, and DNS answers under a minute old.
+function addressKnown(origin) {
+  if (isLocal(origin) || !browser.dns) return true;
+  const host = new URL(origin).hostname;
+  const hit = dnsSeen.get(host);
+  return host.startsWith("[") || /^[\d.]+$/.test(host) || (!!hit && Date.now() - hit.t <= 60000);
+}
 function markLocal(origin) {
   if (!origin || localByAddress.has(origin)) return;
   if (localByAddress.size > 1000) localByAddress.clear();
@@ -449,10 +456,25 @@ function allowed(n) {  // you clicked Allow
   for (const f of n.from) remember(sites.sends, zbSendKey(f, n.origin));
 }
 
+// ZB-03: a DNS lookup sends the name itself out, and Claude picks the name, so nothing is looked up before you said yes
+// (or before it is clear that nothing needs asking). If the name then turns out to point at a local address you haven't
+// allowed, that is a second question. Returns the zone.
+async function checkAddress(n, what, tabUrl) {
+  if ((await resolveZone(n.origin)) !== "local") return "public";
+  if (!n.local && zbCrossingNeedsOk(n.origin, true, crossing)) {
+    const m = { ...needsOf(n.origin, true, false), cross: true };
+    if (!await askUser({ kind: "cross", origin: n.origin, local: true, ...seenZones() })) throw refusal(m, what, tabUrl);
+    allowed(m);
+  }
+  return "local";
+}
+
 // Before a tool touches the page in `ctx`: ask if anything above applies. Returns the tab as it is after the answer.
 async function checkPage(ctx, tool) {
   const send = !DELIVERS_NOTHING.includes(tool) && tool !== "file_upload";  // file_upload always asks in its own window
-  const n = needsOf(ctx.origin, (await resolveZone(ctx.origin)) === "local", send);
+  const n = needsOf(ctx.origin, zoneByCache(ctx.origin) === "local", send);
+  const what = tool === "click" ? "click on" : send ? "act on" : "use";
+  const from = ctx.origin;
   if (mustAsk(n)) {
     const sources = n.from.length || n.full ? { tool, ...sourcesOf(n) } : {};
     const ok = await askUser(n.cross
@@ -460,13 +482,15 @@ async function checkPage(ctx, tool) {
       : n.newSite ? { kind: "site", url: ctx.url, origin: n.origin, local: n.local, newSite: true, crossing: false, longQuery: false,
         ...seenZones(), from: [], more: 0, ...sources, here: true }
         : { kind: "send", origin: n.origin, ...sources });
-    if (!ok) throw refusal(n, tool === "click" ? "click on" : send ? "act on" : "use", ctx.url);
+    if (!ok) throw refusal(n, what, ctx.url);
     allowed(n);
-    const now = await resolveArmedTab(ctx.tab.id);  // the tab may have moved on while you decided
-    if (now.origin !== ctx.origin) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was done", now.url);
-    ctx = now;
   }
-  crossing.touched.add(n.local ? "local" : "public");
+  const zone = await checkAddress(n, what, ctx.url);
+  if (mustAsk(n) || (zone === "local") !== n.local) {
+    ctx = await resolveArmedTab(ctx.tab.id);  // the tab may have moved on while you decided
+    if (ctx.origin !== from) throw new ZbError("REFUSED", "the page changed while waiting for the user; nothing was done", ctx.url);
+  }
+  crossing.touched.add(zone);
   return ctx;
 }
 
@@ -476,15 +500,15 @@ async function checkPage(ctx, tool) {
 async function checkDestination(url, tabUrl) {
   const origin = zbOriginOf(url);
   const ownLink = !!linksFrom.get(origin) && linksFrom.get(origin).has(new URL(url).href);
-  const n = needsOf(origin, (await resolveZone(origin)) === "local", !ownLink);
+  const n = needsOf(origin, zoneByCache(origin) === "local", !ownLink);
   n.longQuery = ZB_CONFIG.goAnywhere && zbUrlExtraLength(url) > ZB_LONG_QUERY;
   if (mustAsk(n)) {
     const ok = await askUser({ kind: "site", url, origin, local: n.local, newSite: n.newSite, crossing: n.cross, longQuery: n.longQuery,
-      ...seenZones(), ...sourcesOf(n) });
+      ...seenZones(), ...sourcesOf(n), ...(addressKnown(origin) ? {} : { unresolved: true }) });
     if (!ok) throw refusal(n, "open", tabUrl);
     allowed(n);
   }
-  return n.local ? "local" : "public";
+  return checkAddress(n, "open", tabUrl);
 }
 
 // ZB-02: a page load zenbridge stopped in this tab, once. Only the site is named, never the address.

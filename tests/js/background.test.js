@@ -970,7 +970,7 @@ test("ZB-12: go-anywhere, from a public page: LAN addresses, mapped loopback and
 test("ZB-12: public names that resolve to a local address (localtest.me, *.nip.io) are local: tab_open and navigate ask", async () => {
   const dns = { "localtest.me": ["127.0.0.1"], "127.0.0.1.nip.io": ["127.0.0.1"], "wiki.corp.example": ["93.184.216.34", "10.1.2.3"] };
   for (const url of ["http://localtest.me:8080/", "http://127.0.0.1.nip.io:8080/", "https://wiki.corp.example/"]) {
-    const b = load({ page: readable, goAnywhere: true, confirm: "deny", dns });
+    const b = load({ page: readable, goAnywhere: true, confirm: ["allow", "deny"], dns });  // the site, then the crossing (ZB-03)
     await startSession(b);
     await b.click(3);
     await b.call("read_page", { tabId: 3 });
@@ -1530,4 +1530,37 @@ test("ZB-01: hand-armed tabs never ask for their own site, and one approval per 
   assert.ok((await b.call("scroll", { tabId: 4, dy: 1 })).ok);
   assert.ok((await b.call("navigate", { tabId: 4, url: "https://forum.example/c/anything" })).ok);
   assert.strictEqual(b.asked.length, 1);
+});
+
+// ------------------------------------------------------------ ZB-03: ask before DNS
+test("ZB-03: opening a new site you say no to makes no DNS lookup, and the window says the address isn't checked", async () => {
+  const b = await mailAndForum({ confirm: "deny" });
+  for (const [tool, args] of [["tab_open", {}], ["navigate", { tabId: 4 }]]) {
+    b.calls.length = 0;
+    const r = await b.call(tool, { ...args, url: "https://the-text-claude-read.evil.example/" });
+    assert.strictEqual(r.error.code, "REFUSED", tool);
+    assert.strictEqual(b.asked.at(-1).unresolved, true);
+    assert.ok(!b.calls.some((c) => c[0] === "dns"), `${tool}: no lookup`);
+  }
+});
+
+test("ZB-03: after Allow the name is looked up; if it points home, that crossing is asked before anything opens", async () => {
+  const b = await mailAndForum({ confirm: ["allow", "deny"], dns: { "sneaky.example": ["127.0.0.1"] } });
+  const r = await b.call("tab_open", { url: "http://sneaky.example/" });
+  assert.strictEqual(r.error.code, "REFUSED");
+  assert.deepStrictEqual(b.asked.map((a) => [a.kind, a.local]), [["site", false], ["cross", true]]);
+  assert.ok(!b.calls.some((c) => c[0] === "create"));
+  const order = b.calls.filter((c) => ["confirm", "dns"].includes(c[0])).map((c) => c[0]);
+  assert.deepStrictEqual(order, ["confirm", "dns", "confirm"]);
+  const yes = await mailAndForum({ confirm: "allow", dns: { "sneaky.example": ["127.0.0.1"] } });
+  assert.ok((await yes.call("tab_open", { url: "http://sneaky.example/" })).ok);
+  const seq = yes.calls.map((c) => c[0]);
+  assert.ok(seq.lastIndexOf("confirm") < seq.indexOf("create"));
+});
+
+test("ZB-03: names whose address is known (literals, localhost, a fresh answer) don't say unchecked", async () => {
+  const b = await mailAndForum({ confirm: "deny" });
+  await b.call("tab_open", { url: "http://127.0.0.1:9/" });
+  await b.call("tab_open", { url: "https://8.8.8.8/" });
+  assert.deepStrictEqual(b.asked.map((a) => "unresolved" in a), [false, false]);
 });

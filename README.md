@@ -227,7 +227,8 @@ tail -f ~/Library/Logs/zenbridge/actions.jsonl
 - Local addresses are recognised by address, not just by name: private and
   link-local ranges, IPv4-mapped IPv6, `.local`/`.internal`/`.lan` names, names
   whose DNS answer is local, and sites served from a local address (DNS
-  rebinding) all count as local.
+  rebinding) all count as local. A name is looked up only after you allow the
+  site, since the lookup alone would send the name out.
 - These checks also cover going back and forward, reloads, links Claude clicks
   and redirects: in Claude's tabs, a page load to a site you haven't allowed, or
   across the public/local line, is cancelled before it is sent. That only covers

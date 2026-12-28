@@ -19,6 +19,9 @@ Fixes from a second security review.
   which site it was. If you want to browse in a tab you handed over, take it back
   first. Sites that redirect to another address (`example.com` to
   `www.example.com`) ask once more for the new one.
+- **No DNS lookup before you say yes.** A lookup sends the name out, so zenbridge
+  now asks about a new site first ("address not checked yet") and looks up where
+  it points after you allow it. If that is a local address, it asks again.
 - `inject_css` refuses custom properties and text in `content`. A screenshot is
   thrown away if the tab changes site while it is taken.
 
