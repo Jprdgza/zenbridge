@@ -53,6 +53,10 @@ function rememberLink(origin, href) {
 }
 // ZB-02: a page load zenbridge stopped in one of Claude's tabs, told to Claude on its next call there.
 const blocked = new Map();  // tabId -> the site it was going to
+// ZB-08: tabs Claude is opening, from before their first request until they are armed (or not), with the scope they will
+// get. The network checks below treat them like armed tabs; nothing else does.
+const pending = new Map();  // tabId -> scope
+const guardedScope = (tabId) => armed.get(tabId) || pending.get(tabId);
 // ZB-14 / R-041: a runaway or injected loop can't fire thousands of actions. More than actionCap tool calls in
 // actionCapWindowSeconds pauses Claude (every call answers PAUSED, and the companion app logs it) until you
 // click the zenbridge button. Turning Claude off clears it.
@@ -234,6 +238,7 @@ browser.permissions.onRemoved.addListener((p) => {
 function endAll() {
   if (paused) setPaused(false);
   for (const id of [...confirms.keys()]) finishConfirm(id, false);
+  pending.clear();
   for (const tabId of [...armed.keys()]) disarm(tabId);
   setSession(false);
 }
@@ -269,6 +274,7 @@ function clearCss(tabId) {
 }
 
 function forgetTab(tabId) {
+  pending.delete(tabId);
   injectedCss.delete(tabId);
   consoleTabs.delete(tabId);
   net.delete(tabId);
@@ -319,7 +325,7 @@ browser.tabs.onRemoved.addListener((tabId) => { armed.delete(tabId); forgetTab(t
 // Network log for network_requests: armed tabs only, newest 500 per tab, credentials in URLs redacted.
 // Each entry remembers the page that made it, so nothing from an out-of-scope page is ever shown.
 function onNetwork(d, error) {
-  if (!armed.has(d.tabId)) return;
+  if (!guardedScope(d.tabId)) return;
   const url = zbRedactUrl(d.url);
   if (!url) return;
   const doc = d.type === "main_frame" ? zbOriginOf(d.url) : zbOriginOf(d.documentUrl || d.originUrl || "");
@@ -335,14 +341,14 @@ const inOwnScope = (scope, origin) => zbInScope([...(scope || [])].filter((e) =>
 if (browser.webRequest) {
   const all = { urls: ["<all_urls>"] };
   browser.webRequest.onBeforeRequest.addListener((d) => {
-    if (d.type !== "main_frame" || !armed.has(d.tabId)) return {};
+    if (d.type !== "main_frame" || !guardedScope(d.tabId)) return {};
     const doc = zbOriginOf(d.url);
     // A page load in one of Claude's tabs (a link it clicked, a redirect, history, a reload) is cancelled before the
     // request is sent if you haven't allowed the site: it isn't one you handed over or allowed, nor one this tab is
     // limited to (ZB-02), or it would cross the public/local line (finding 6; the zone comes from the name, an IP
     // literal, or a cached DNS answer). tab_open and navigate ask first, so their loads are already allowed.
     // To browse somewhere else in the tab yourself, take it back first.
-    if (doc && (!(sites.approved.has(doc) || inOwnScope(armed.get(d.tabId), doc))
+    if (doc && (!(sites.approved.has(doc) || inOwnScope(guardedScope(d.tabId), doc))
       || zbCrossingNeedsOk(doc, zoneByCache(doc) === "local", crossing))) {
       blocked.set(d.tabId, doc);
       return { cancel: true };
@@ -360,7 +366,7 @@ if (browser.webRequest) {
   // Returns the origin when a site named like a public one answered from a local address (names that are
   // local anyway, like localhost or your allowlist, are expected to).
   const connectedLocal = (d) => {
-    if (!armed.has(d.tabId) || !d.ip || !zbIsLocalAddress(d.ip)) return null;
+    if (!guardedScope(d.tabId) || !d.ip || !zbIsLocalAddress(d.ip)) return null;
     const origin = zbOriginOf(d.url);
     return origin && !zbIsLocal(origin, ZB_CONFIG.allowlist) ? origin : null;
   };
@@ -370,7 +376,9 @@ if (browser.webRequest) {
       if (!origin) return {};
       markLocal(origin);
       // Cancelled unless reaching it as a local site is already fine (you allowed it, or no crossing yet).
-      return zbCrossingNeedsOk(origin, true, crossing) ? { cancel: true } : {};
+      if (!zbCrossingNeedsOk(origin, true, crossing)) return {};
+      if (d.type === "main_frame" && pending.has(d.tabId)) blocked.set(d.tabId, origin);  // tab_open is waiting for it
+      return { cancel: true };
     }, all, ["blocking"]);
   }
   if (browser.webRequest.onResponseStarted) {
@@ -578,7 +586,7 @@ function throwIfBlocked(tabId, scope, origin, tabUrl) {
   blocked.delete(tabId);
   if (origin) remember(sites.read, origin);  // where a page tried to go is something it told Claude
   throw new ZbError("REFUSED", `zenbridge stopped this tab from going to ${site.slice(0, 200)}: the user hasn't allowed that site here. ${
-    zbInScope(scope, site) ? "To go there, call navigate with the address, which asks the user"
+    zbInScope(scope, site) ? "To go there, call navigate (or tab_open) with the address, which asks the user"
       : "It is outside the sites this tab may use; the user can take the tab back, go there, and hand it over again"}`, tabUrl);
 }
 
@@ -677,6 +685,34 @@ function openedAt(scope, origin, asked) {
   return { origin };
 }
 
+// tab_open's load: wait (up to 5 s) for the page, so the next action doesn't hit a blank or half-loaded tab, then arm it.
+async function openIn(tabId, url, origin, scope) {
+  await browser.tabs.update(tabId, { url });
+  let tab = null;
+  for (let i = 0; i < 50; i++) {
+    tab = await browser.tabs.get(tabId).catch(() => null);
+    if (!tab || blocked.has(tabId) || !pending.has(tabId) || (tab.status !== "loading" && tab.url && tab.url !== "about:blank")) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!tab) throw new ZbError("REFUSED", "the new tab was closed while it was loading");
+  if (blocked.has(tabId)) {  // it answered with a redirect to a site you haven't allowed, or from a local address
+    await browser.tabs.remove(tabId).catch(ignore);
+    throwIfBlocked(tabId, scope, origin);
+  }
+  let isArmed = false;
+  // origin is already user-approved (zbOpenAllowed); still require the host grant from their click, and that Claude
+  // wasn't turned off meanwhile (which empties pending).
+  if (ZB_CONFIG.autoArmOpened && await browser.permissions.contains({ origins: [zbHostPattern(origin)] }) && pending.has(tabId)) {
+    armed.set(tabId, scope);
+    setBadge(tabId, tab.url);
+    setGrouped(tabId, true);
+    isArmed = true;
+  }
+  return { tabId, armed: isArmed, ...(isArmed ? openedAt(scope, zbOriginOf(tab.url), origin) : {}),
+    note: isArmed ? "tab opened and armed: you can act on it now"
+      : "tab is UNARMED (no session yet): ask the user to click the zenbridge button on a new tab or press Alt+Shift+C" };
+}
+
 const TOOLS = {
   async tabs_list() {
     const tabs = [];
@@ -713,27 +749,15 @@ const TOOLS = {
         : "tab_open is limited to origins already in an armed tab's scope, plus local addresses while Claude is on");
     }
     const zone = await checkDestination(a.url);
-    const tab = await browser.tabs.create({ url: a.url, active: true });
     crossing.touched.add(zone);
-    // tabs.create resolves while the tab is still about:blank; wait (up to 5 s) for the page, so the next
-    // action doesn't hit a blank or half-loaded tab.
-    for (let i = 0; i < 50; i++) {
-      const t = await browser.tabs.get(tab.id).catch(() => null);
-      if (!t || (t.status !== "loading" && t.url && t.url !== "about:blank")) break;
-      await new Promise((r) => setTimeout(r, 100));
+    // ZB-08: an empty tab first, so its very first request already goes through the checks an armed tab's do.
+    const tab = await browser.tabs.create({ url: "about:blank", active: true });
+    const scope = zbNewScope(origin, ZB_CONFIG);
+    pending.set(tab.id, scope);
+    try { return await openIn(tab.id, a.url, origin, scope); } finally {
+      pending.delete(tab.id);
+      if (!armed.has(tab.id)) forgetTab(tab.id);
     }
-    let isArmed = false;
-    // origin is already user-approved (zbOpenAllowed); still require the host grant from their click.
-    if (ZB_CONFIG.autoArmOpened && await browser.permissions.contains({ origins: [zbHostPattern(origin)] })) {
-      armed.set(tab.id, zbNewScope(origin, ZB_CONFIG));
-      setBadge(tab.id, a.url);
-      setGrouped(tab.id, true);
-      isArmed = true;
-    }
-    const now = await browser.tabs.get(tab.id).catch(() => null);
-    return { tabId: tab.id, armed: isArmed, ...(isArmed && now ? openedAt(armed.get(tab.id), zbOriginOf(now.url), origin) : {}),
-      note: isArmed ? "tab opened and armed: you can act on it now"
-        : "tab is UNARMED (no session yet): ask the user to click the zenbridge button on a new tab or press Alt+Shift+C" };
   },
   async tab_close(a, ctx) {
     await browser.tabs.remove(ctx.tab.id);

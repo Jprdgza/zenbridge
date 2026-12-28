@@ -1646,3 +1646,50 @@ test("ZB-10: tab_open and navigate say which site really opened", async () => {
     assert.strictEqual((await b.call("tab_open", { url })).error.code, "INVALID", url);
   }
 });
+
+// ------------------------------------------------------------ ZB-08: the first load of a tab Claude opens is guarded too
+const openWith = async (net, opts = {}) => {
+  const seen = [];
+  const b = load({ goAnywhere: true, page: everyOp, ...opts, onLoad: (b2, id, url) => {
+    if (id !== 50) return;
+    seen.push(["armed at load", b2.armed().has(50)]);
+    for (const [event, d] of net) {
+      const r = plain(b2.on[event]({ tabId: 50, type: "main_frame", ...d }));
+      seen.push([event, r]);
+      if (r.cancel && (d.type || "main_frame") === "main_frame") b2.tabs[50].url = "about:blank";
+    }
+  } });
+  await b.click(3);
+  return { b, seen, r: await b.call("tab_open", { url: "https://github.com/start" }) };
+};
+
+test("ZB-08: a redirect to a private address during a new tab's first load is cancelled, and the tab closed", async () => {
+  const { b, seen, r } = await openWith([["beforeRequest", { url: "https://github.com/start" }], ["beforeRequest", { url: "http://192.168.1.1/admin?x=1" }]]);
+  assert.deepStrictEqual(seen, [["armed at load", false], ["beforeRequest", {}], ["beforeRequest", { cancel: true }]]);
+  assert.strictEqual(r.error.code, "REFUSED");
+  assert.match(r.error.message, /http:\/\/192\.168\.1\.1/);
+  assert.ok(!r.error.message.includes("admin"));
+  assert.ok(b.calls.some((c) => c[0] === "remove" && c[1] === 50));
+  assert.ok(!b.armed().has(50));
+  assert.ok(b.calls.findIndex((c) => c[0] === "create" && c[1] === "about:blank") < b.calls.findIndex((c) => c[0] === "update" && c[1] === 50));
+});
+
+test("ZB-08: a first load answered from 127.0.0.1 is cancelled, page or subresource", async () => {
+  const page = await openWith([["headers", { url: "https://github.com/start", ip: "127.0.0.1" }]]);
+  assert.deepStrictEqual(page.seen[1], ["headers", { cancel: true }]);
+  assert.strictEqual(page.r.error.code, "REFUSED");
+  const sub = await openWith([["headers", { type: "xmlhttprequest", url: "https://rebind.example/api", documentUrl: "https://github.com/start", ip: "127.0.0.1" }]]);
+  assert.deepStrictEqual(sub.seen[1], ["headers", { cancel: true }]);
+  assert.ok(sub.r.ok, "the page itself is fine");
+});
+
+test("ZB-08: once the tab isn't Claude's (no permission, or turned off meanwhile), nothing in it is touched", async () => {
+  const no = await openWith([], { hasPermission: false });
+  assert.strictEqual(no.r.result.armed, false);
+  assert.deepStrictEqual(plain(no.b.on.beforeRequest({ tabId: 50, type: "main_frame", url: "https://elsewhere.example/" })), {});
+  const off = load({ goAnywhere: true, page: everyOp, onLoad: (b2) => b2.on.command("disarm-all") });
+  await off.click(3);
+  const r = await off.call("tab_open", { url: "https://github.com/start" });
+  assert.strictEqual(r.ok && r.result.armed, false);
+  assert.strictEqual(off.armed().size, 0);
+});
