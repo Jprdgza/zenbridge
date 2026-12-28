@@ -48,6 +48,11 @@ Fixes from a second security review.
   Only a site that turns out to be at a local address asks a second time.
 - **Tabs you hand over are taken back after 8 hours,** even when Claude isn't
   turned on as a whole.
+- **No guessing at hidden values.** Selectors that test `value`, or match part of
+  a form field's attributes or of an address, are refused, and `reload` matches
+  the masked URL. More field names count as sensitive (German and Spanish
+  passwords, private keys, sort codes, passports, tax IDs). The README now says
+  that screenshots show whatever is visible, sensitive fields included.
 - **Releases can be verified.** Each released file now has build provenance:
   `gh attestation verify <file> --repo Jprdgza/zenbridge`. The build tools'
   known advisories are patched, or named with a reason and an end date in

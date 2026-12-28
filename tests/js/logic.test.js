@@ -374,3 +374,37 @@ test("finding 8: 6to4 (2002::/16) is judged by its IPv4; local-use NAT64 (64:ff9
   for (const a of pub) assert.strictEqual(L.zbIsLocalAddress(a), false, a);
   assert.ok(L.zbIsLocal("http://[2002:c0a8:101::1]:8080", []));
 });
+
+// ------------------------------------------------------------ ZB-09: selectors must not become a way to read hidden values
+test("ZB-09: selectors that test value, or part of a field's attributes, are refused however they are written", () => {
+  for (const s of ['[value]', '[value="a"]', 'input[value^="a"]', '[VALUE^=a]', "[ value ^= 'a' i]", '[\\76 alue^="a"]', '[\\000076alue^=a]', '[va\\lue^=a]',
+    '[*|value^=a]', '[|value^=a]', '[/**/value/**/^="a"]', 'form:has([value^="a"])', 'a:not(:is([value$="]"]))', '[value^="a', 'div:nth-child(1 of [value*=a])',
+    '[title="]"][value^="a"]', "[title='\\'][x'][value^=a]", '#a, .b > [value|="a"]', 'input[name^="a"]', 'INPUT[data-x*="a"]', '\\69nput[data-x*="a"]',
+    'textarea[title~="a"]', 'select[data-v|="a"]', '*[data-x^="a"]', '[data-x^="a"]', ':is(input)[placeholder$="a"]', 'input.x#y:focus[data-x^="a"]', 'input[class^="a"]',
+    'div input[data-x^=a]', 'div>input[data-x^=a]', 'div~input[data-x^=a]', 'svg|input[data-x^=a]', 'input/**/[data-x^=a]',
+    'a[href*="token=a"]', 'a[href^="https://x/?k=a"]', 'img[src*="a"]', 'form[action$="a"]', 'meta[content^="a"]', '[a b=c]', '[', '[x=="a"]']) {
+    assert.ok(L.zbSelectorProblem(s), s);
+  }
+  for (const s of ['#go', 'button.primary', 'input[name="q"]', 'input[type=search]', '[data-testid="save"]', '[aria-label="value ^= x"]', 'a[href="/login"]', '[class*="btn"]', '[id^="row-"]',
+    'div[class^="x"]', 'li[data-id^="a"]', 'tr:nth-child(2n+1) > td:first-child', 'a[title="[value^=a]"]', 'a.value', '#value', 'value-picker', 'div[data-x$="a"] input', 'input + div[data-x^="a"]',
+    'button:not([disabled])', '.a\\:b', 'a[target]']) {
+    assert.strictEqual(L.zbSelectorProblem(s), null, s);
+  }
+});
+
+test("ZB-09: injected CSS gets the same check; ordinary rules and grid lines pass", () => {
+  for (const css of ['input[value^="a"]{outline:9px solid red}', '[value]{color:red}', 'div{color:red} a[href*="t=a"]{color:red}', 'form{input[name^=a]{color:red}}',
+    'a{color:"\n} [value^=a]{color:red} b{color:"}']) {
+    assert.ok(L.zbCssProblem(css), css);
+  }
+  for (const css of ['body{color:red}', '.g{grid-template-columns:[full-start left] 1fr [full-end]}', '[class*="btn"]{color:red}', 'input[type=text]:focus{border:0}', '@media (min-width:1px){a{color:red}}']) {
+    assert.strictEqual(L.zbCssProblem(css), null, css);
+  }
+});
+
+test("ZB-09: more names for sensitive fields, in every copy of the rule", () => {
+  for (const l of ["Passwort", "Kennwort", "Contraseña", "Sicherheitscode", "Kartennummer", "Private key", "private_key", "Client credential", "Sort code", "sort-code", "Passport number", "Tax ID", "taxId"]) {
+    assert.strictEqual(L.zbIsSensitiveField("input", "text", "", l), true, l);
+  }
+  for (const l of ["Sort by", "Taxidermy", "Kartenansicht", "Client name", "Private note"]) assert.strictEqual(L.zbIsSensitiveField("input", "text", "", l), false, l);
+});

@@ -859,7 +859,7 @@ const TOOLS = {
     for (const [tabId, scope] of [...armed]) {
       let tab;
       try { tab = await browser.tabs.get(tabId); } catch (e) { disarm(tabId); continue; }
-      if (!zbInScope(scope, zbOriginOf(tab.url)) || !zbGlobMatch(a.urlPattern, tab.url)) continue;
+      if (!zbInScope(scope, zbOriginOf(tab.url)) || !zbGlobMatch(a.urlPattern, zbRedactUrl(tab.url))) continue;  // the URL Claude is shown (ZB-09)
       todo.push(tab);
     }
     // Finding 6: reloading a page is acting on it, so each tab's site is checked like for any other tool call. ZB-12: one
@@ -1133,6 +1133,10 @@ async function handleRequest(msg) {
         + `${Math.round(L.actionCapWindowSeconds / 60)} minutes), so zenbridge paused Claude; the user must click the `
         + "zenbridge toolbar button to let it continue");
     }
+  }
+  for (const x of [msg.args, msg.args.from, msg.args.to]) {  // ZB-09
+    const why = x && typeof x.selector === "string" && zbSelectorProblem(x.selector);
+    if (why) return fail("REFUSED", why);
   }
   let ctx = null;
   const call = newCall();

@@ -1395,7 +1395,7 @@ const ZB_SCHEMA = {
     ],
     "type": "object"
    },
-   "description": "Reload every armed, in-scope tab whose URL matches a simple glob (only * is special).",
+   "description": "Reload every armed, in-scope tab whose URL matches a simple glob (only * is special), matched against the URL as tabs_list shows it (secrets masked).",
    "result": {
     "additionalProperties": false,
     "properties": {

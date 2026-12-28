@@ -1797,3 +1797,28 @@ test("ZB-11: a tab you handed over is taken back after 8 hours, session or not, 
   await b.click(3);
   assert.ok((await b.call("read_page", { tabId: 3 })).ok, "handing it over again starts a new 8 hours");
 });
+
+// ------------------------------------------------------------ ZB-09: no yes/no answers about values Claude isn't shown
+test("ZB-09: reload can't be used to guess a token in a tab's URL", async () => {
+  const b = load({ page: everyOp });
+  b.tabs[3].url = "https://github.com/x?token=s3cretvalue&tab=code";
+  await b.click(3);
+  for (const g of ["*token=s*", "*token=s3cretvalue*", "*s3cret*"]) assert.deepStrictEqual((await b.call("reload", { urlPattern: g })).result.reloaded, [], g);
+  assert.deepStrictEqual((await b.call("reload", { urlPattern: "*token=REDACTED*" })).result.reloaded, [3]);
+  assert.deepStrictEqual((await b.call("reload", { urlPattern: "https://github.com/*" })).result.reloaded, [3]);
+});
+
+test("ZB-09: every tool that takes a selector refuses to test hidden values, before touching the page", async () => {
+  const b = load({ page: everyOp });
+  await b.click(3);
+  const s = '[\\76 alue^="a"]', at = b.calls.length;
+  const uploads = ["a".repeat(32)];
+  const byTool = { click: { selector: s }, type: { selector: s, text: "x" }, scroll: { selector: s }, hover: { selector: s }, key: { selector: s, keys: "a" },
+    form_input: { selector: s, value: "x" }, wait_for: { selector: s }, file_upload: { selector: s, uploads }, inject_css: { css: '[value^="a"]{color:red}' } };
+  for (const [tool, args] of Object.entries(byTool)) assert.strictEqual((await b.call(tool, { tabId: 3, ...args })).error.code, "REFUSED", tool);
+  for (const d of [{ from: { selector: s }, to: { x: 1, y: 1 } }, { from: { x: 1, y: 1 }, to: { selector: s } }]) assert.strictEqual((await b.call("drag", { tabId: 3, ...d })).error.code, "REFUSED");
+  assert.ok(!b.calls.slice(at).some((c) => (c[0] === "exec" && c[2] !== "zbShow") || c[0] === "insertCSS"), "at most the glow was drawn");
+  const schema = JSON.parse(fs.readFileSync(path.join(EXT, "..", "schema", "tools.json"), "utf8"));
+  const takes = Object.entries(schema.tools).filter(([, t]) => JSON.stringify(t.args).includes('"selector"')).map(([n]) => n);
+  assert.deepStrictEqual(takes.filter((n) => n !== "drag" && !byTool[n]), [], "no tool with a selector is missing here");
+});

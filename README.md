@@ -201,7 +201,11 @@ link on the Turn Claude on page):
   activity at install time. `read_tree` includes the values of ordinary form
   fields so Claude can check what it filled in. Sensitive fields (see above;
   best effort, by field type, name and label) and values that look like a
-  token or key are never read.
+  token or key are never read. Selectors that test `value`, or part of a form
+  field's or an address's text (`^=`, `*=` and the like), are refused, since the
+  yes or no would give it away. **Screenshots are the exception:** they show the
+  page as you see it, so a card number or key that is visible on screen is in the
+  picture.
 - The console and network logs are only kept for tabs Claude can see, start
   when Claude first asks for them, and stay in browser memory. URL parameters
   with secret-sounding names, and path segments, values and fragments that look

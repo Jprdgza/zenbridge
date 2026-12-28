@@ -84,6 +84,7 @@ const zbSensitiveRule = (tag, type, autocomplete, label) => {
   return /pass(word|wd|code|phrase)|(^|[^a-z])pwd|(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|otp[\s_-]?code|one[\s_-]?time[\s_-]?(code|pass)/.test(text) ||
     /(^|[^a-z])(cvc|cvv|csc|cvn)([^a-z]|$)|cc[\s_-]?(num|exp|csc|cvv)|ccnum|(^|[^a-z])card([^a-z]|$)|card[\s_-]?(num|no([^a-z]|$)|holder|code|exp|security|verification)/.test(text) ||
     /exp(iry|iration)?[\s_-]?date|(^|[^a-z])pin([^a-z]|$)|pin[\s_-]?(code|num)|(^|[^a-z])iban([^a-z]|$)|routing|(^|[^a-z])acct|account[\s_-]?(num|no([^a-z]|$))/.test(text) ||
+    /passwort|kennwort|contrase|sicherheitscode|kartennummer|private[\s_-]?key|client[\s_-]?credential|sort[\s_-]?code|passport|tax[\s_-]?id([^a-z]|$)/.test(text) ||
     /recovery[\s_-]?(code|key|phrase)|backup[\s_-]?code|seed[\s_-]?phrase|api[\s_-]?key|secret|token|(^|[^a-z])ssn([^a-z]|$)|social[\s_-]?sec/.test(text);
 };
 // <<< zenbridge sensitive-field rule
@@ -120,6 +121,100 @@ function zbCssProblem(css) {
   const bare = zbCssSkeleton(css);
   if (/(^|[;{}\s])--[^\s:;{}()]*\s*:/.test(bare) || /@property/i.test(bare)) return "injected CSS may not set custom properties (--name: ...)";
   if (/(^|[;{}\s])content\s*:[^;{}]*"/i.test(bare)) return "injected CSS may not put text in content: \"...\"";
+  return zbSelectorProblem(css, true);
+}
+
+// ZB-09: a selector is a yes/no question about the page, so [value^="a"], then [value^="ab"], ... would spell out values
+// Claude isn't shown. Refused: any test of `value`; and the partial matches (^= $= *= ~= |=) on attributes that hold
+// addresses or tokens, and on anything that is or could be a form field (class and id stay usable when no element is named).
+// Walks the text the way a CSS parser does, so escapes, quotes, comments, namespaces, nesting (:has(), :is()) and a
+// missing "]" at the end hide nothing. A bracket it can't read is refused (in a stylesheet only if it has a "=" in it:
+// grid line names use brackets too). Returns why, or null.
+const ZB_URL_ATTRS = new Set(["href", "xlink:href", "src", "srcset", "srcdoc", "action", "formaction", "data", "cite", "poster", "ping", "background", "content"]);
+const ZB_FIELD_TAGS = new Set(["input", "textarea", "select", "option", "button", "output"]);
+function zbSelectorProblem(text, isCss = false) {
+  const s = String(text), n = s.length;
+  const NAME = /[a-z0-9_\-\u0080-\uffff]/i, SPACE = /[ \t\r\n\f]/;
+  let i = 0;
+  const comments = () => { while (s.startsWith("/*", i)) { const e = s.indexOf("*/", i + 2); i = e < 0 ? n : e + 2; } };
+  const gap = () => { for (comments(); i < n && SPACE.test(s[i]); comments()) i++; };
+  const ident = () => {
+    let out = "";
+    for (; i < n; ) {
+      if (s[i] === "\\" && i + 1 < n && !/[\r\n\f]/.test(s[i + 1])) {
+        const hex = /^[0-9a-f]{1,6}/i.exec(s.slice(i + 1, i + 7));
+        if (hex) {
+          const code = parseInt(hex[0], 16);
+          out += code && code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+          i += 1 + hex[0].length;
+          if (s.startsWith("\r\n", i)) i += 2; else if (i < n && SPACE.test(s[i])) i++;
+        } else { out += s[i + 1]; i += 2; }
+      } else if (NAME.test(s[i])) out += s[i++];
+      else break;
+    }
+    return out.toLowerCase();
+  };
+  const string = () => {
+    const q = s[i++];
+    for (; i < n && s[i] !== q && !/[\r\n\f]/.test(s[i]); i++) if (s[i] === "\\") i += s.startsWith("\r\n", i + 1) ? 2 : 1;
+    i++;  // the closing quote, or the line break that ends a string nobody closed
+  };
+  // After "[": { name, op }, or null if it isn't an attribute test. Leaves i after the "]" (or at the end).
+  const attribute = () => {
+    let name = "", op = "", bad = false;
+    gap();
+    if (s[i] === "*" && s[i + 1] === "|") i += 2;
+    else if (s[i] === "|") i++;
+    comments();
+    name = ident();
+    if (s[i] === "|" && s[i + 1] !== "=") { i++; name = ident(); }
+    gap();
+    if (i < n && s[i] !== "]") {
+      op = s[i] === "=" ? "=" : /[\^$*~|]/.test(s[i]) && s[i + 1] === "=" ? s.slice(i, i + 2) : "";
+      i += op.length;
+      if (!op) bad = true;
+      else {
+        gap();
+        if (s[i] === '"' || s[i] === "'") string(); else if (!ident()) bad = true;
+        gap();
+        ident();  // the i or s flag
+        gap();
+      }
+    }
+    if (i < n && s[i] !== "]") {
+      bad = true;
+      while (i < n && s[i] !== "]") { if (s[i] === '"' || s[i] === "'") string(); else i++; }
+    }
+    i++;
+    return bad || !name ? null : { name, op };
+  };
+  let tag = null;        // the element this compound names: null = none so far, "*" = any
+  const outer = [];      // the same, for the compounds around each open "("
+  while (i < n) {
+    comments();
+    if (i >= n) break;
+    const c = s[i];
+    if (c === "[") {
+      const from = i++;
+      const at = attribute();
+      if (!at) {
+        if (!isCss || s.slice(from, i).includes("=")) return "can't read this attribute selector; use a ref from find or read_tree";
+        continue;
+      }
+      if (at.name === "value") return "selectors may not test value: that could reveal what a field holds; use a ref from find or read_tree";
+      if (at.op.length === 2) {
+        const why = `selectors may not match part of ${ZB_URL_ATTRS.has(at.name) ? "an address" : "a form field's attributes"} (^= $= *= ~= |=): that could reveal text Claude isn't shown; use a ref from find or read_tree`;
+        if (ZB_URL_ATTRS.has(at.name) || ZB_FIELD_TAGS.has(tag) || ((tag === null || tag === "*") && !["class", "id"].includes(at.name))) return why;
+      }
+    } else if (c === '"' || c === "'") string();
+    else if (c === "(") { outer.push(tag); tag = null; i++; }
+    else if (c === ")") { tag = outer.length ? outer.pop() : null; i++; }
+    else if (c === "." || c === "#" || c === ":") { i++; if (s[i] === ":") i++; if (isCss && c === ":") tag = null; ident(); }
+    else if (c === "*") { tag = "*"; i++; }
+    else if (c === "|" && s[i + 1] !== "|") { tag = null; i++; }  // namespace|name
+    else if (c === "\\" || NAME.test(c)) { const t = ident(); if (t) tag = t; else i++; }
+    else { tag = null; i++; }  // a combinator, comma, brace, ...
+  }
   return null;
 }
 
@@ -317,7 +412,7 @@ function zbRedactUrl(url) {
 
 if (typeof module !== "undefined") {
   module.exports = { zbOriginOf, zbArmable, zbEntryMatches, zbInScope, zbHostPattern, zbGlobMatch,
-    zbArmDecision, zbBadge, zbIsSensitiveField, zbOpenAllowed, zbNewScope, zbCssProblem, zbSanitizeSettings, zbRedactUrl, zbSecretValue,
+    zbArmDecision, zbBadge, zbIsSensitiveField, zbOpenAllowed, zbNewScope, zbCssProblem, zbSelectorProblem, zbSanitizeSettings, zbRedactUrl, zbSecretValue,
     zbIsLocal, zbIsLocalAddress, zbCrossingKey, zbCrossingNeedsOk, zbSettingsDiff, zbVersionLess, zbRateCap,
     ZB_LONG_QUERY, zbUrlExtraLength, zbSendKey, zbSendSources };
 }

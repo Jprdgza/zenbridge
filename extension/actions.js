@@ -147,6 +147,7 @@ function zbType(a, expectedOrigin, guard) {
       return /pass(word|wd|code|phrase)|(^|[^a-z])pwd|(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|otp[\s_-]?code|one[\s_-]?time[\s_-]?(code|pass)/.test(text) ||
         /(^|[^a-z])(cvc|cvv|csc|cvn)([^a-z]|$)|cc[\s_-]?(num|exp|csc|cvv)|ccnum|(^|[^a-z])card([^a-z]|$)|card[\s_-]?(num|no([^a-z]|$)|holder|code|exp|security|verification)/.test(text) ||
         /exp(iry|iration)?[\s_-]?date|(^|[^a-z])pin([^a-z]|$)|pin[\s_-]?(code|num)|(^|[^a-z])iban([^a-z]|$)|routing|(^|[^a-z])acct|account[\s_-]?(num|no([^a-z]|$))/.test(text) ||
+        /passwort|kennwort|contrase|sicherheitscode|kartennummer|private[\s_-]?key|client[\s_-]?credential|sort[\s_-]?code|passport|tax[\s_-]?id([^a-z]|$)/.test(text) ||
         /recovery[\s_-]?(code|key|phrase)|backup[\s_-]?code|seed[\s_-]?phrase|api[\s_-]?key|secret|token|(^|[^a-z])ssn([^a-z]|$)|social[\s_-]?sec/.test(text);
     };
     // <<< zenbridge sensitive-field rule
@@ -571,6 +572,7 @@ function zbPage(a, expectedOrigin, guard) {
     return /pass(word|wd|code|phrase)|(^|[^a-z])pwd|(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|otp[\s_-]?code|one[\s_-]?time[\s_-]?(code|pass)/.test(text) ||
       /(^|[^a-z])(cvc|cvv|csc|cvn)([^a-z]|$)|cc[\s_-]?(num|exp|csc|cvv)|ccnum|(^|[^a-z])card([^a-z]|$)|card[\s_-]?(num|no([^a-z]|$)|holder|code|exp|security|verification)/.test(text) ||
       /exp(iry|iration)?[\s_-]?date|(^|[^a-z])pin([^a-z]|$)|pin[\s_-]?(code|num)|(^|[^a-z])iban([^a-z]|$)|routing|(^|[^a-z])acct|account[\s_-]?(num|no([^a-z]|$))/.test(text) ||
+      /passwort|kennwort|contrase|sicherheitscode|kartennummer|private[\s_-]?key|client[\s_-]?credential|sort[\s_-]?code|passport|tax[\s_-]?id([^a-z]|$)/.test(text) ||
       /recovery[\s_-]?(code|key|phrase)|backup[\s_-]?code|seed[\s_-]?phrase|api[\s_-]?key|secret|token|(^|[^a-z])ssn([^a-z]|$)|social[\s_-]?sec/.test(text);
   };
   // <<< zenbridge sensitive-field rule
